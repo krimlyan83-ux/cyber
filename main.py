@@ -6,6 +6,7 @@ import codecs
 import contextlib
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import platform
@@ -13,6 +14,7 @@ import re
 import secrets
 import shutil
 import socket
+import ssl
 import sys
 import tempfile
 import time
@@ -549,6 +551,117 @@ async def c_portcheck(b: PortBody):
             return {"port": port, "open": False}
 
     return {"host": host, "ip": ip, "results": await asyncio.gather(*(probe(p) for p in b.ports))}
+
+
+# --- внешние проверки: только публичные адреса, соединение идёт по уже проверенному IP (защита от SSRF / DNS-rebinding)
+def public_ip(host: str) -> str:
+    try:
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except socket.gaierror as e:
+        raise HTTPException(404, f"Не разрешается: {e}")
+    ips = [ipaddress.ip_address(i[4][0]) for i in infos]
+    if not ips or any(not ip.is_global for ip in ips):
+        raise HTTPException(400, "Разрешены только публичные адреса (внутренняя сеть закрыта)")
+    return str(ips[0])
+
+
+def parse_target(raw: str):
+    raw = raw.strip()
+    if "://" not in raw:
+        raw = "https://" + raw
+    try:
+        u = urllib.parse.urlparse(raw)
+        port = u.port
+    except ValueError:
+        raise HTTPException(400, "Некорректный адрес")
+    if u.scheme not in ("http", "https") or not u.hostname or not HOST_RE.match(u.hostname):
+        raise HTTPException(400, "Некорректный адрес")
+    path = (u.path or "/") + (("?" + u.query) if u.query else "")
+    if re.search(r"[\s\x00-\x1f\x7f]", path):
+        raise HTTPException(400, "Недопустимые символы в адресе")
+    return u.scheme, u.hostname, port or (443 if u.scheme == "https" else 80), path
+
+
+def _head(scheme, host, port, path):
+    ip = public_ip(host)
+    sock = socket.create_connection((ip, port), timeout=6)
+    try:
+        if scheme == "https":
+            sock = ssl.create_default_context().wrap_socket(sock, server_hostname=host)
+        sock.settimeout(6)
+        sock.sendall(f"HEAD {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: CYBERDECK-audit/1.0\r\nAccept: */*\r\nConnection: close\r\n\r\n".encode())
+        buf = b""
+        while b"\r\n\r\n" not in buf and len(buf) < 32768:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            buf += chunk
+    finally:
+        sock.close()
+    head = buf.split(b"\r\n\r\n")[0].decode("latin-1").split("\r\n")
+    headers = {}
+    for line in head[1:]:
+        if ":" in line:
+            k, v = line.split(":", 1)
+            headers[k.strip().lower()] = v.strip()
+    return head[0], headers
+
+
+class TargetBody(BaseModel):
+    url: str = Field(max_length=300)
+
+
+@cyber.post("/headers")
+async def c_headers(b: TargetBody):
+    scheme, host, port, path = parse_target(b.url)
+    try:
+        status, h = await asyncio.to_thread(_head, scheme, host, port, path)
+    except HTTPException:
+        raise
+    except (OSError, ssl.SSLError) as e:
+        raise HTTPException(502, f"Не удалось подключиться: {e}")
+    spec = [("strict-transport-security", "HSTS"), ("content-security-policy", "CSP"), ("x-frame-options", "Clickjacking"),
+            ("x-content-type-options", "nosniff"), ("referrer-policy", "Referrer-Policy"), ("permissions-policy", "Permissions-Policy")]
+    checks = [{"name": n, "header": k, "present": k in h, "value": h.get(k, "")} for k, n in spec]
+    leaks = [f"{k}: {h[k]}" for k in ("server", "x-powered-by", "x-aspnet-version") if k in h]
+    return {"final": f"{scheme}://{host}{path}", "status": status, "checks": checks, "leaks": leaks,
+            "score": sum(c["present"] for c in checks)}
+
+
+def _tls(host, port):
+    ip = public_ip(host)
+    with socket.create_connection((ip, port), timeout=6) as raw:
+        with ssl.create_default_context().wrap_socket(raw, server_hostname=host) as s:
+            return s.getpeercert(), s.version(), s.cipher()[0]
+
+
+@cyber.post("/tls")
+async def c_tls(b: TargetBody):
+    _, host, port, _p = parse_target(b.url)
+    try:
+        cert, ver, cipher = await asyncio.to_thread(_tls, host, 443 if port == 80 else port)
+    except HTTPException:
+        raise
+    except ssl.SSLCertVerificationError as e:
+        return {"valid": False, "error": e.verify_message}
+    except (OSError, ssl.SSLError) as e:
+        raise HTTPException(502, f"Не удалось подключиться: {e}")
+    end = ssl.cert_time_to_seconds(cert["notAfter"])
+    name = lambda t: ", ".join(v for x in t for _, v in x)
+    return {"valid": True, "subject": name(cert["subject"]), "issuer": name(cert["issuer"]),
+            "not_before": cert["notBefore"], "not_after": cert["notAfter"], "days_left": int((end - time.time()) // 86400),
+            "protocol": ver, "cipher": cipher, "san": [v for _, v in cert.get("subjectAltName", [])]}
+
+
+@cyber.get("/cidr")
+def c_cidr(net: str):
+    try:
+        n = ipaddress.ip_network(net.strip(), strict=False)
+    except ValueError:
+        raise HTTPException(400, "Некорректная сеть, пример: 192.168.1.0/24")
+    return {"network": str(n), "netmask": str(n.netmask), "wildcard": str(n.hostmask),
+            "first": str(n[0]), "last": str(n[-1]), "broadcast": str(n.broadcast_address) if n.version == 4 else None,
+            "addresses": n.num_addresses, "private": n.is_private, "version": n.version}
 
 
 app.include_router(cyber)

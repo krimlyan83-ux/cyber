@@ -48,15 +48,29 @@ const sfx = (() => {
     g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + .01); g.gain.exponentialRampToValueAtTime(.0001, t + d);
     o.connect(g); g.connect(c.destination); o.start(t); o.stop(t + d + .03);
   };
+  let nbuf = null;
+  const noise = (d, f1, f2, v, when = 0, q = 4, type = 'bandpass') => {
+    if (muted) return; const c = ensure(); if (!c) return;
+    if (!nbuf) { nbuf = c.createBuffer(1, c.sampleRate, c.sampleRate); const a = nbuf.getChannelData(0); for (let i = 0; i < a.length; i++) a[i] = Math.random() * 2 - 1; }
+    const t = c.currentTime + when, s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+    s.buffer = nbuf; f.type = type; f.Q.value = q;
+    f.frequency.setValueAtTime(f1, t); f.frequency.exponentialRampToValueAtTime(Math.max(30, f2), t + d);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + Math.min(.02, d / 4)); g.gain.exponentialRampToValueAtTime(.0001, t + d);
+    s.connect(f); f.connect(g); g.connect(c.destination); s.start(t, Math.random() * .5); s.stop(t + d + .02);
+  };
+  /* «хакерский» набор: шум данных, низкие импульсы, сухие цифровые писки — без мелодий */
   return {
     unlock: ensure,
     isMuted: () => muted,
     toggle() { muted = !muted; try { localStorage.setItem('cd_mute', muted ? '1' : '0'); } catch (e) { /* ignore */ } if (!muted) this.pop(2); return muted; },
-    tick() { tone(1500 + Math.random() * 600, .03, 'square', .01); },
-    key() { const n = performance.now(); if (n - last < 30) return; last = n; tone(170 + Math.random() * 70, .04, 'triangle', .028); },
-    pop(i = 0) { tone(420 + i * 110, .16, 'sine', .035, 0, 320); },
-    whoosh() { tone(90, .9, 'sawtooth', .022, 0, 1100); tone(60, .9, 'sine', .04, 0, 400); },
-    granted() { [523, 659, 784, 1047].forEach((f, i) => tone(f, .45, 'sine', .045, i * .1)); },
+    tick() { noise(.03, 3000 + Math.random() * 3000, 2500, .05, 0, 6, 'highpass'); },
+    key() { const n = performance.now(); if (n - last < 30) return; last = n; noise(.035, 2200, 900, .06, 0, 3); tone(110, .03, 'square', .012); },
+    pop(i = 0) { tone(300 + i * 40, .07, 'square', .018); noise(.08, 1800, 400, .03, 0, 5); },
+    whoosh() { noise(1.1, 150, 5000, .09, 0, 1.2); tone(55, 1.1, 'sawtooth', .03, 0, 60); },
+    granted() {
+      tone(55, .9, 'sawtooth', .06); tone(110, .7, 'square', .02, 0, -40); noise(.25, 6000, 300, .08, .05, 1);
+      tone(880, .05, 'square', .02, .35); tone(880, .05, 'square', .02, .45); tone(1320, .12, 'square', .02, .55);
+    },
   };
 })();
 ['pointerdown', 'keydown'].forEach(ev => window.addEventListener(ev, () => sfx.unlock(), { once: true }));
@@ -111,11 +125,6 @@ function initChrome() {
   });
   const snd = $('#btn-sound'); const paintSnd = () => { snd.textContent = sfx.isMuted() ? '♪ ЗВУК: ВЫКЛ' : '♪ ЗВУК: ВКЛ'; };
   snd.onclick = () => { sfx.toggle(); paintSnd(); }; paintSnd();
-  const app = $('#app');
-  window.addEventListener('pointermove', e => {
-    app.style.setProperty('--mx', ((e.clientX / innerWidth) - .5).toFixed(3));
-    app.style.setProperty('--my', ((e.clientY / innerHeight) - .5).toFixed(3));
-  });
   const tick = () => { const d = new Date(); $('#hdr-clock').textContent = d.toLocaleTimeString('ru-RU') + ' · ' + d.toLocaleDateString('ru-RU'); };
   tick(); setInterval(tick, 1000);
   updateClientInfo(); setInterval(updateClientInfo, 1000);
@@ -252,7 +261,7 @@ function initGlobe() {
   let renderer;
   try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true }); }
   catch (e) { canvas.replaceWith(Object.assign(document.createElement('div'), { textContent: 'WebGL недоступен', className: 'bad' })); return; }
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100); camera.position.z = 3.3;
   const group = new THREE.Group(); scene.add(group);
@@ -287,11 +296,12 @@ function initGlobe() {
 
   const loop = t => {
     requestAnimationFrame(loop);
+    if (t - (globe.last || 0) < 32) return; globe.last = t;   // ~30 fps, экономит CPU/GPU
     frames++; if (t - lastFps >= 1000) { fps = frames; frames = 0; lastFps = t; }
     if (globe.focus) {
       group.rotation.y += wrapPI(globe.focus.y - group.rotation.y) * 0.07;
       group.rotation.x += (globe.focus.x - group.rotation.x) * 0.07;
-    } else if (!globe.dragging && t > globe.idleUntil) group.rotation.y += 0.0025;
+    } else if (!globe.dragging && t > globe.idleUntil) group.rotation.y += 0.005;
     const k = (t % 1600) / 1600; ring.scale.setScalar(1 + k * 2.2); ring.material.opacity = 1 - k;
     renderer.render(scene, camera);
   };
@@ -522,6 +532,39 @@ function initCyber() {
     return Object.entries(r).map(([k, v]) => `${k}\n  ${v}`).join('\n');
   });
   run('#e-go', '#e-out', async () => esc((await post('/api/cyber/encode', { text: $('#e-in').value, mode: $('#e-mode').value })).result));
+  run('#hd-go', '#hd-out', async () => {
+    const r = await post('/api/cyber/headers', { url: $('#hd-url').value });
+    const rows = r.checks.map(c => `${c.present ? '<span class="ok">✔</span>' : '<span class="bad">✘</span>'} ${esc(c.name).padEnd(22)} ${c.present ? esc(c.value.slice(0, 60)) : '<span class="warn">нет</span>'}`);
+    const leaks = r.leaks.map(l => `<span class="warn">⚠ раскрывает: ${esc(l)}</span>`);
+    return `${esc(r.final)}  →  ${r.status}\nоценка: ${r.score}/${r.checks.length}\n${rows.join('\n')}${leaks.length ? '\n' + leaks.join('\n') : ''}`;
+  });
+  run('#tls-go', '#tls-out', async () => {
+    const r = await post('/api/cyber/tls', { url: $('#tls-host').value });
+    if (!r.valid) return `<span class="bad">✘ сертификат не прошёл проверку</span>\n${esc(r.error)}`;
+    const d = r.days_left, cls = d < 14 ? 'bad' : d < 30 ? 'warn' : 'ok';
+    return `<span class="${cls}">осталось ${d} дн.</span>\nдомен: ${esc(r.subject)}\nвыдан: ${esc(r.issuer)}\nс ${esc(r.not_before)}  по ${esc(r.not_after)}\n${esc(r.protocol)} · ${esc(r.cipher)}\nSAN: ${esc(r.san.slice(0, 6).join(', '))}${r.san.length > 6 ? ' …' : ''}`;
+  });
+  run('#cidr-go', '#cidr-out', async () => {
+    const r = await api('/api/cyber/cidr?net=' + encodeURIComponent($('#cidr-in').value));
+    return Object.entries(r).map(([k, v]) => `${esc(k).padEnd(10)} ${esc(v ?? '—')}`).join('\n');
+  });
+  const b64u = s => { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; return decodeURIComponent(escape(atob(s))); };
+  $('#jwt-in').oninput = e => {
+    const o = $('#jwt-out'), v = e.target.value.trim(); if (!v) { o.textContent = ''; return; }
+    try {
+      const [h, p] = v.split('.'), hh = JSON.parse(b64u(h)), pp = JSON.parse(b64u(p)), warn = [];
+      if (String(hh.alg).toLowerCase() === 'none') warn.push('alg=none — токен без подписи, опасно');
+      if (pp.exp) warn.push(pp.exp * 1000 < Date.now() ? 'токен ПРОСРОЧЕН' : 'истекает ' + new Date(pp.exp * 1000).toLocaleString('ru-RU'));
+      o.innerHTML = esc(JSON.stringify(hh, null, 1)) + '\n' + esc(JSON.stringify(pp, null, 1)) + (warn.length ? '\n<span class="warn">' + warn.map(esc).join('\n') + '</span>' : '') + '\n<span class="dim">подпись не проверяется</span>';
+    } catch (err) { o.innerHTML = '<span class="bad">не похоже на JWT</span>'; }
+  };
+  $('#gen-go').onclick = () => {
+    const n = Math.max(8, Math.min(+$('#gen-len').value || 20, 128));
+    const set = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#$%^&*-_=+?';
+    const lim = Math.floor(2 ** 32 / set.length) * set.length, buf = new Uint32Array(1); let out = '';
+    while (out.length < n) { crypto.getRandomValues(buf); if (buf[0] < lim) out += set[buf[0] % set.length]; }
+    $('#gen-out').textContent = out; $('#pw-in').value = out; $('#pw-out').innerHTML = analyzePw(out);
+  };
   $('#pw-in').oninput = e => { $('#pw-out').innerHTML = analyzePw(e.target.value); };
 }
 

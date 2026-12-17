@@ -143,6 +143,31 @@
           <input id="pw-in" type="text" placeholder="введите тестовый пароль" autocomplete="off">
           <pre id="pw-out"></pre>
         </div>
+        <div class="card">
+          <h4>АУДИТ ЗАГОЛОВКОВ БЕЗОПАСНОСТИ <small>(публичные сайты)</small></h4>
+          <div class="row"><input id="hd-url" placeholder="https://example.com"><button id="hd-go">GO</button></div>
+          <pre id="hd-out"></pre>
+        </div>
+        <div class="card">
+          <h4>TLS-СЕРТИФИКАТ</h4>
+          <div class="row"><input id="tls-host" placeholder="example.com"><button id="tls-go">GO</button></div>
+          <pre id="tls-out"></pre>
+        </div>
+        <div class="card">
+          <h4>JWT-ДЕКОДЕР <small>(в браузере)</small></h4>
+          <textarea id="jwt-in" rows="2" placeholder="eyJhbGciOi..."></textarea>
+          <pre id="jwt-out"></pre>
+        </div>
+        <div class="card">
+          <h4>CIDR-КАЛЬКУЛЯТОР</h4>
+          <div class="row"><input id="cidr-in" placeholder="192.168.1.0/24" value="192.168.1.0/24"><button id="cidr-go">GO</button></div>
+          <pre id="cidr-out"></pre>
+        </div>
+        <div class="card">
+          <h4>ГЕНЕРАТОР ПАРОЛЕЙ</h4>
+          <div class="row"><input id="gen-len" type="number" value="20" min="8" max="128"><button id="gen-go">СОЗДАТЬ</button></div>
+          <pre id="gen-out"></pre>
+        </div>
       </div>
     </section>
   </main>
