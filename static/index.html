@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CYBERDECK</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.css">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="scan"></div>
+
+<div id="login" class="overlay">
+  <form id="login-form">
+    <h1>CYBERDECK</h1>
+    <p>ДОСТУП ОГРАНИЧЕН</p>
+    <input type="password" id="pw" placeholder="ПАРОЛЬ" autocomplete="current-password" autofocus>
+    <button type="submit">ВОЙТИ</button>
+    <div id="login-err"></div>
+  </form>
+</div>
+
+<div id="boot" class="overlay hidden">
+  <div class="boot-in">
+    <div id="boot-logo">CYBER<b>DECK</b></div>
+    <pre id="boot-log"></pre>
+    <div class="pbar"><i id="boot-bar"></i></div>
+  </div>
+</div>
+
+<div id="app" class="hidden">
+  <header>
+    <div class="brand">CYBER<b>DECK</b></div>
+    <div id="hdr-badge" class="badge">…</div>
+    <div class="spacer"></div>
+    <button id="btn-sound">♪ ЗВУК</button>
+    <div id="hdr-up"></div>
+    <div id="hdr-clock"></div>
+  </header>
+
+  <aside id="left">
+    <div class="panel">
+      <h3>CPU <span id="cpu-total">0%</span></h3>
+      <canvas id="cpu-spark" width="240" height="56"></canvas>
+      <div id="cores"></div>
+      <div class="kv" id="cpu-extra"></div>
+    </div>
+    <div class="panel">
+      <h3>ПАМЯТЬ И ДИСК</h3>
+      <div class="meter"><span>RAM</span><div class="bar"><i id="bar-mem"></i></div><em id="txt-mem"></em></div>
+      <div class="meter"><span>SWAP</span><div class="bar"><i id="bar-swap"></i></div><em id="txt-swap"></em></div>
+      <div class="meter"><span>ДИСК</span><div class="bar"><i id="bar-disk"></i></div><em id="txt-disk"></em></div>
+    </div>
+    <div class="panel">
+      <h3>СЕТЬ</h3>
+      <canvas id="net-spark" width="240" height="40"></canvas>
+      <div class="kv" id="net-kv"></div>
+    </div>
+    <div class="panel grow">
+      <h3>ПРОЦЕССЫ</h3>
+      <table id="procs"></table>
+    </div>
+  </aside>
+
+  <main>
+    <nav class="tabs" id="main-tabs">
+      <button data-tab="terminal" class="active">ТЕРМИНАЛ</button>
+      <button data-tab="editor">РЕДАКТОР · PYTHON</button>
+      <button data-tab="cyber">КИБЕР-ИНСТРУМЕНТЫ</button>
+    </nav>
+
+    <section id="tab-terminal" class="tab active">
+      <div class="subtabs" id="term-tabs"><button id="term-new" title="Новый терминал">+</button></div>
+      <div id="term-panes"></div>
+    </section>
+
+    <section id="tab-editor" class="tab">
+      <div class="ed-side">
+        <div class="ed-tools">
+          <button id="ed-newfile" title="Новый файл">+ файл</button>
+          <button id="ed-newdir" title="Новая папка">+ папка</button>
+          <button id="ed-del" title="Удалить выбранное">удалить</button>
+          <button id="ed-refresh" title="Обновить">↻</button>
+        </div>
+        <ul id="tree" class="tree"></ul>
+      </div>
+      <div class="ed-main">
+        <div class="ed-bar">
+          <div id="file-tabs"></div>
+          <div class="spacer"></div>
+          <button id="ed-save">СОХРАНИТЬ (Ctrl+S)</button>
+          <button id="ed-run" class="primary">▶ ЗАПУСТИТЬ .py</button>
+        </div>
+        <div id="monaco"></div>
+        <div class="out-head"><span>ВЫВОД</span><button id="out-clear">очистить</button></div>
+        <pre id="out"></pre>
+      </div>
+    </section>
+
+    <section id="tab-cyber" class="tab">
+      <div class="cards">
+        <div class="card">
+          <h4>DNS-РЕЗОЛВ</h4>
+          <div class="row"><input id="dns-host" placeholder="example.com"><button id="dns-go">GO</button></div>
+          <pre id="dns-out"></pre>
+        </div>
+        <div class="card">
+          <h4>ПРОВЕРКА ПОРТОВ (TCP)</h4>
+          <div class="row"><input id="pc-host" placeholder="хост"><input id="pc-ports" placeholder="22,80,443" value="22,80,443"></div>
+          <label class="chk"><input type="checkbox" id="pc-own"> это мой хост / есть разрешение владельца</label>
+          <div class="row"><button id="pc-go">ПРОВЕРИТЬ</button></div>
+          <pre id="pc-out"></pre>
+        </div>
+        <div class="card">
+          <h4>СЛУШАЮЩИЕ ПОРТЫ ЭТОЙ МАШИНЫ</h4>
+          <div class="row"><button id="ls-go">ПОКАЗАТЬ</button><button id="cn-go">АКТИВНЫЕ СОЕДИНЕНИЯ</button></div>
+          <pre id="ls-out"></pre>
+        </div>
+        <div class="card">
+          <h4>ХЕШИ</h4>
+          <textarea id="h-in" rows="2" placeholder="текст"></textarea>
+          <div class="row"><button id="h-go">ПОСЧИТАТЬ</button></div>
+          <pre id="h-out"></pre>
+        </div>
+        <div class="card">
+          <h4>КОДИРОВКИ</h4>
+          <textarea id="e-in" rows="2" placeholder="текст"></textarea>
+          <div class="row">
+            <select id="e-mode">
+              <option value="b64enc">Base64 →</option><option value="b64dec">Base64 ←</option>
+              <option value="hexenc">Hex →</option><option value="hexdec">Hex ←</option>
+              <option value="urlenc">URL →</option><option value="urldec">URL ←</option>
+              <option value="rot13">ROT13</option>
+            </select>
+            <button id="e-go">GO</button>
+          </div>
+          <pre id="e-out"></pre>
+        </div>
+        <div class="card">
+          <h4>НАДЁЖНОСТЬ ПАРОЛЯ <small>(считается в браузере, никуда не уходит)</small></h4>
+          <input id="pw-in" type="text" placeholder="введите тестовый пароль" autocomplete="off">
+          <pre id="pw-out"></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <aside id="right">
+    <div class="panel">
+      <h3>ГЛОБУС <button id="btn-locate" title="Показать моё местоположение">⌖ Я ЗДЕСЬ</button></h3>
+      <canvas id="globe"></canvas>
+      <div class="kv" id="geo-info"></div>
+    </div>
+    <div class="panel">
+      <h3>СЕРВЕР (ГДЕ ЗАПУЩЕН CYBERDECK)</h3>
+      <div class="kv" id="host-info"></div>
+    </div>
+    <div class="panel">
+      <h3>ТВОЁ УСТРОЙСТВО (БРАУЗЕР)</h3>
+      <div class="kv" id="client-info"></div>
+    </div>
+  </aside>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit@0.8.0/lib/xterm-addon-fit.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs/loader.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

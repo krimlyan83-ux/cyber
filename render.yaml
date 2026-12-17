@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: cyberdeck
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - key: CYBERDECK_PASSWORD
+        generateValue: true
+      - key: CYBERDECK_SECRET
+        generateValue: true
