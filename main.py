@@ -1591,6 +1591,27 @@ app.include_router(cyber, dependencies=[Depends(cur_user)])
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 
 
+@app.get("/manifest.json")
+def pwa_manifest():
+    return FileResponse(
+        BASE / "manifest.json",
+        media_type="application/manifest+json",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+@app.get("/service-worker.js")
+def pwa_service_worker():
+    return FileResponse(
+        BASE / "service-worker.js",
+        media_type="application/javascript",
+        headers={
+            "Cache-Control": "no-cache",
+            "Service-Worker-Allowed": "/",
+        },
+    )
+
+
 @app.get("/")
 def index():
     return FileResponse(BASE / "static" / "index.html", headers={"Cache-Control": "no-cache"})
