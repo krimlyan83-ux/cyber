@@ -18,6 +18,8 @@ import tempfile
 import threading
 import time
 import urllib.parse
+import urllib.error
+import html as htmlmod
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -51,6 +53,44 @@ SECRET = (os.environ.get("CYBERDECK_SECRET") or secrets.token_hex(32)).encode()
 if CLOUD and not os.environ.get("CYBERDECK_SECRET"):
     print("ВНИМАНИЕ: CYBERDECK_SECRET не задан — сессии сбросятся при перезапуске.", flush=True)
 TOKEN_TTL = 30 * 86400
+PRO_SHELL = os.environ.get("CYBERDECK_PRO_SHELL", "0") == "1"
+PRO_EMAILS = {e.strip().lower() for e in (os.environ.get("CYBERDECK_PRO_EMAILS") or "").split(",") if e.strip()}
+TG_TOKEN = (os.environ.get("TG_BOT_TOKEN") or "").strip()
+TG_ADMIN = str(os.environ.get("TG_ADMIN_CHAT_ID") or "").strip()
+TG_CHANNEL = (os.environ.get("TG_REVIEWS_CHANNEL") or "").strip()
+CRYPTO_TOKEN = (os.environ.get("CRYPTOBOT_TOKEN") or "").strip()
+CRYPTO_BASE = "https://testnet-pay.crypt.bot/api" if os.environ.get("CRYPTOBOT_TESTNET") == "1" else "https://pay.crypt.bot/api"
+PRICE_USDT = float(os.environ.get("PRO_PRICE_USDT", "5"))
+PRO_DAYS = int(os.environ.get("PRO_DAYS", "30"))
+PRICE_TEXT = os.environ.get("PRO_PRICE_TEXT") or f"{PRICE_USDT:g} USDT / {PRO_DAYS} дн."
+PAY_REQ = (os.environ.get("PAY_REQUISITES") or "").replace("\\n", "\n").strip()
+PUBLIC_URL = (os.environ.get("CYBERDECK_PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
+
+_db_lock = threading.RLock()
+
+
+def jload(name, default):
+    try:
+        return json.loads((DATA / name).read_text("utf-8"))
+    except Exception:
+        return default
+
+
+def jsave(name, obj):
+    with _db_lock:
+        tmp = DATA / (name + ".tmp")
+        tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=1), "utf-8")
+        tmp.replace(DATA / name)
+
+
+PRO, PAYMENTS, VERIFIED, LINKS = jload("pro.json", {}), jload("payments.json", {}), jload("verified.json", {}), jload("agents.json", {})
+
+
+def is_pro_sub(sub: str, email: str = "") -> bool:
+    if email and email.lower() in PRO_EMAILS:
+        return True
+    e = PRO.get(sub)
+    return bool(e) and (e.get("until", 0) == 0 or e["until"] > time.time())
 FAILS: dict = {}
 SAMPLE_PY = 'import os, platform\n\nprint("CYBERDECK online")\nprint("OS     :", platform.platform())\nprint("CPU    :", os.cpu_count(), "logical cores")\n'
 
@@ -63,28 +103,22 @@ class User:
     name: str
     picture: str
     admin: bool
+    pro: bool = False
 
     @property
     def shell(self) -> bool:
-        return self.admin or PUBLIC_SHELL
+        return self.admin or PUBLIC_SHELL or (self.pro and PRO_SHELL)
 
 
-_users_lock = threading.Lock()
-USERS_FILE = DATA / "users.json"
-
-
-def upsert_user(info: dict) -> bool:
-    with _users_lock:
-        try:
-            db = json.loads(USERS_FILE.read_text("utf-8"))
-        except Exception:
-            db = {}
+def upsert_user(info: dict):
+    with _db_lock:
+        db = jload("users.json", {})
         new = info["sub"] not in db
         rec = db.get(info["sub"], {"created": int(time.time())})
-        rec.update(email=info["email"], name=info["name"], picture=info["picture"], last=int(time.time()))
+        rec.update(email=info["email"], gname=info["name"], picture=info["picture"], last=int(time.time()))
         db[info["sub"]] = rec
-        USERS_FILE.write_text(json.dumps(db, ensure_ascii=False, indent=1), "utf-8")
-        return new
+        jsave("users.json", db)
+        return new, rec.get("custom_name") or info["name"]
 
 
 def b64u(b: bytes) -> str:
@@ -112,7 +146,7 @@ def read_token(tok: str) -> Optional[User]:
         p = json.loads(unb64u(body))
         if p["x"] < time.time():
             return None
-        return User(p["s"], p["e"], p["n"], p.get("p", ""), is_admin(p["e"], p["s"]))
+        return User(p["s"], p["e"], p["n"], p.get("p", ""), is_admin(p["e"], p["s"]), is_pro_sub(p["s"], p["e"]))
     except Exception:
         return None
 
@@ -157,7 +191,7 @@ RL: dict = {}
 def rate(u: User, key: str, n: int = 30, per: int = 60):
     now, k = time.time(), (u.sub, key)
     RL[k] = [t for t in RL.get(k, []) if now - t < per]
-    if len(RL[k]) >= n:
+    if len(RL[k]) >= (n * 3 if (u.pro or u.admin) else n):
         raise HTTPException(429, "Слишком часто, подождите минуту")
     RL[k].append(now)
 
@@ -211,8 +245,11 @@ async def sampler():
 @contextlib.asynccontextmanager
 async def lifespan(_app):
     task = asyncio.create_task(sampler())
+    tg_task = await tg_setup()
     yield
     task.cancel()
+    if tg_task:
+        tg_task.cancel()
 
 
 app = FastAPI(title="CYBERDECK", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -275,9 +312,9 @@ async def auth_google(body: GoogleBody, request: Request, response: Response):
         recent.append(time.time())
         raise HTTPException(401, "Токен Google недействителен")
     info = {"sub": str(t["sub"]), "email": t["email"], "name": t.get("name") or t["email"].split("@")[0], "picture": t.get("picture", "")}
-    new = upsert_user(info)
-    set_session(response, request, {"s": info["sub"], "e": info["email"], "n": info["name"], "p": info["picture"]})
-    return {"ok": True, "new": new, "name": info["name"]}
+    new, disp = upsert_user(info)
+    set_session(response, request, {"s": info["sub"], "e": info["email"], "n": disp, "p": info["picture"]})
+    return {"ok": True, "new": new, "name": disp}
 
 
 class LoginBody(BaseModel):
@@ -305,7 +342,8 @@ def logout(response: Response):
 
 @app.get("/api/me")
 def me(u: User = Depends(cur_user)):
-    return {"ok": True, "name": u.name, "email": u.email, "picture": u.picture, "admin": u.admin, "shell": u.shell, "cloud": CLOUD}
+    return {"ok": True, "name": u.name, "email": u.email, "picture": u.picture, "admin": u.admin, "shell": u.shell, "cloud": CLOUD,
+            "pro": u.pro or u.admin, "pro_until": PRO.get(u.sub, {}).get("until"), "agent_linked": u.sub in LINKS}
 
 
 @app.get("/api/sysinfo")
@@ -320,7 +358,7 @@ def agent_token(sub: str) -> str:
 
 @app.get("/api/agent/token")
 def get_agent_token(u: User = Depends(cur_user)):
-    return {"token": agent_token(u.sub), "online": u.sub in AGENTS and time.time() - AGENTS[u.sub]["ts"] < 6}
+    return {"token": agent_token(u.sub), "online": u.sub in AGENTS and time.time() - AGENTS[u.sub]["ts"] < 6, "linked": u.sub in LINKS, "last": LINKS.get(u.sub, {}).get("last")}
 
 
 @app.post("/api/agent/push")
@@ -340,6 +378,10 @@ async def agent_push(request: Request):
     if not isinstance(d.get("stats"), dict) or not isinstance(d["stats"].get("cpu"), list):
         raise HTTPException(400, "bad payload")
     AGENTS[sub] = {"stats": d["stats"], "info": d.get("info") if isinstance(d.get("info"), dict) else {}, "ts": time.time()}
+    now, lk = time.time(), LINKS.get(sub)
+    if not lk or now - lk.get("last", 0) > 60:
+        LINKS[sub] = {"info": AGENTS[sub]["info"], "last": now, "since": lk.get("since", now) if lk else now}
+        jsave("agents.json", LINKS)
     return {"ok": True}
 
 
@@ -353,7 +395,7 @@ async def ws_term(ws: WebSocket):
     if not u or not u.shell:
         await ws.close(code=4401)
         return
-    if TERMS.get(u.sub, 0) >= (12 if u.admin else 3):
+    if TERMS.get(u.sub, 0) >= (12 if u.admin else 6 if u.pro else 3):
         await ws.close(code=4429)
         return
     await ws.accept()
@@ -417,7 +459,7 @@ async def ws_stats(ws: WebSocket):
                 s, src, info = STATS, "server", SERVER_INFO
             if s and (s.get("ts") != last or src != last_src):
                 last, last_src = s.get("ts"), src
-                await ws.send_json({**s, "source": src, "info": info, "cloud": CLOUD})
+                await ws.send_json({**s, "source": src, "info": info, "cloud": CLOUD, "agent_linked": u.sub in LINKS, "agent_last": LINKS.get(u.sub, {}).get("last")})
             await asyncio.sleep(0.25)
     except Exception:
         pass
@@ -907,7 +949,7 @@ class ScanBody(BaseModel):
     confirm_owner: bool = False
 
 
-def parse_ports(spec: str):
+def parse_ports(spec: str, maxn: int = 4096, maxr: int = 2048):
     spec = spec.strip().lower()
     if spec in ("", "top"):
         return TOP_PORTS
@@ -917,10 +959,10 @@ def parse_ports(spec: str):
             continue
         a, _, b = part.partition("-")
         lo, hi = int(a), int(b or a)
-        if not (1 <= lo <= hi <= 65535) or hi - lo > 2048:
+        if not (1 <= lo <= hi <= 65535) or hi - lo > maxr:
             raise ValueError
         out.update(range(lo, hi + 1))
-    if not out or len(out) > 4096:
+    if not out or len(out) > maxn:
         raise ValueError
     return sorted(out)
 
@@ -1028,6 +1070,521 @@ def c_connections(u: User = Depends(admin_only)):
     rows = [{"local": f"{c.laddr.ip}:{c.laddr.port}", "remote": f"{c.raddr.ip}:{c.raddr.port}", "pid": c.pid, "name": _pname(c.pid)}
             for c in _conns() if c.status == psutil.CONN_ESTABLISHED and c.raddr]
     return {"rows": rows[:200]}
+
+
+# ================================================================= TELEGRAM-БОТ + ОПЛАТА + ОТЗЫВЫ + PRO
+TG_PATH = sign("tg")[:32]
+
+
+def tg_call(method, data=None, photo=None, timeout=25):
+    if not TG_TOKEN:
+        raise RuntimeError("TG_BOT_TOKEN не задан")
+    url = f"https://api.telegram.org/bot{TG_TOKEN}/{method}"
+    if photo:
+        b = "----cd" + secrets.token_hex(8)
+        parts = [f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode() for k, v in (data or {}).items()]
+        parts.append(f'--{b}\r\nContent-Disposition: form-data; name="photo"; filename="receipt.{photo[2]}"\r\nContent-Type: {photo[1]}\r\n\r\n'.encode() + photo[0] + b"\r\n")
+        parts.append(f"--{b}--\r\n".encode())
+        body, ctype = b"".join(parts), f"multipart/form-data; boundary={b}"
+    else:
+        body, ctype = json.dumps(data or {}).encode(), "application/json"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, data=body, headers={"Content-Type": ctype}), timeout=timeout) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"Telegram: {e.read()[:200]!r}")
+
+
+def bot_ready() -> bool:
+    return bool(TG_TOKEN and TG_ADMIN)
+
+
+def grant_pro(sub: str, days: int):
+    with _db_lock:
+        if days <= 0:
+            PRO[sub] = {"until": 0}
+        elif not (sub in PRO and PRO[sub].get("until") == 0):
+            base = max(time.time(), PRO.get(sub, {}).get("until", 0))
+            PRO[sub] = {"until": int(base + days * 86400)}
+        jsave("pro.json", PRO)
+
+
+def find_sub(email: str):
+    for sub, rec in jload("users.json", {}).items():
+        if rec.get("email", "").lower() == email.lower():
+            return sub
+    return None
+
+
+def pay_buttons(pid):
+    return {"inline_keyboard": [[{"text": "✅ Одобрить", "callback_data": "ok:" + pid}, {"text": "❌ Отказ", "callback_data": "no:" + pid}]]}
+
+
+def pay_caption(p, pid):
+    return (f"💳 <b>Заявка на PRO #{pid}</b>\n👤 {htmlmod.escape(p['name'])}\n✉️ {htmlmod.escape(p['email'])}\n💰 {htmlmod.escape(PRICE_TEXT)}"
+            + (f"\n📝 {htmlmod.escape(p['note'])}" if p.get("note") else ""))
+
+
+async def tg_update(u: dict):
+    try:
+        if "callback_query" in u:
+            cq = u["callback_query"]
+            if str(cq["from"]["id"]) != TG_ADMIN:
+                await asyncio.to_thread(tg_call, "answerCallbackQuery", {"callback_query_id": cq["id"], "text": "Нет доступа"})
+                return
+            act, _, pid = (cq.get("data") or "").partition(":")
+            p = PAYMENTS.get(pid)
+            if not p or p["status"] != "pending":
+                await asyncio.to_thread(tg_call, "answerCallbackQuery", {"callback_query_id": cq["id"], "text": "Уже обработано"})
+                return
+            ok = act == "ok"
+            if ok:
+                grant_pro(p["sub"], PRO_DAYS)
+            p["status"], p["done"] = ("approved" if ok else "rejected"), int(time.time())
+            jsave("payments.json", PAYMENTS)
+            tag = "✅ ОДОБРЕНО — PRO выдан" if ok else "❌ ОТКЛОНЕНО"
+            await asyncio.to_thread(tg_call, "answerCallbackQuery", {"callback_query_id": cq["id"], "text": tag})
+            m = cq["message"]
+            await asyncio.to_thread(tg_call, "editMessageCaption" if m.get("photo") else "editMessageText",
+                                    {"chat_id": m["chat"]["id"], "message_id": m["message_id"], "parse_mode": "HTML",
+                                     ("caption" if m.get("photo") else "text"): pay_caption(p, pid) + "\n\n<b>" + tag + "</b>", "reply_markup": {"inline_keyboard": []}})
+            return
+        m = u.get("message")
+        if not m or str(m.get("from", {}).get("id")) != TG_ADMIN:
+            return
+        cid, parts = m["chat"]["id"], (m.get("text") or "").split()
+        send = lambda t: asyncio.to_thread(tg_call, "sendMessage", {"chat_id": cid, "text": t, "parse_mode": "HTML"})
+        cmd = parts[0].split("@")[0].lower() if parts else ""
+        if cmd in ("/start", "/help"):
+            await send("🛡 <b>CYBERDECK admin-bot</b>\nСюда приходят заявки на оплату PRO (с кнопками), пожелания и отзывы.\n\n/pending — заявки на проверке\n/grant email [дней] — выдать PRO (0 = навсегда)\n/revoke email — забрать PRO\n/stats — пользователи и PRO")
+        elif cmd == "/pending":
+            pend = [(k, v) for k, v in PAYMENTS.items() if v["status"] == "pending" and v.get("file_id")]
+            if not pend:
+                await send("Заявок на проверке нет ✅")
+            for k, v in pend:
+                await asyncio.to_thread(tg_call, "sendPhoto", {"chat_id": cid, "photo": v["file_id"], "caption": pay_caption(v, k), "parse_mode": "HTML", "reply_markup": pay_buttons(k)})
+        elif cmd == "/grant" and len(parts) >= 2:
+            sub = find_sub(parts[1])
+            if not sub:
+                await send("Пользователь не найден (он должен хоть раз войти).")
+            else:
+                d = int(parts[2]) if len(parts) > 2 and parts[2].lstrip("-").isdigit() else PRO_DAYS
+                grant_pro(sub, d)
+                await send(f"✅ PRO выдан: {htmlmod.escape(parts[1])} ({'навсегда' if d <= 0 else str(d) + ' дн.'})")
+        elif cmd == "/revoke" and len(parts) >= 2:
+            sub = find_sub(parts[1])
+            if sub in PRO:
+                PRO.pop(sub)
+                jsave("pro.json", PRO)
+            await send("PRO отозван." if sub else "Не найден.")
+        elif cmd == "/stats":
+            us = jload("users.json", {})
+            await send(f"👥 Пользователей: {len(us)}\n⭐ PRO активных: {sum(1 for s in PRO if is_pro_sub(s, ''))}\n🕓 Заявок на проверке: {sum(1 for v in PAYMENTS.values() if v['status'] == 'pending')}")
+    except Exception as e:
+        print("tg_update error:", e, flush=True)
+
+
+async def tg_poll():
+    off = 0
+    with contextlib.suppress(Exception):
+        await asyncio.to_thread(tg_call, "deleteWebhook", {})
+    while True:
+        try:
+            r = await asyncio.to_thread(tg_call, "getUpdates", {"offset": off, "timeout": 25, "allowed_updates": ["message", "callback_query"]}, None, 40)
+            for upd in r.get("result", []):
+                off = upd["update_id"] + 1
+                await tg_update(upd)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            await asyncio.sleep(5)
+
+
+async def tg_setup():
+    if not bot_ready():
+        return None
+    if PUBLIC_URL.startswith("https://"):
+        try:
+            await asyncio.to_thread(tg_call, "setWebhook", {"url": f"{PUBLIC_URL}/api/tg/webhook/{TG_PATH}", "secret_token": TG_PATH, "allowed_updates": ["message", "callback_query"]})
+            print("Telegram webhook set", flush=True)
+            return None
+        except Exception as e:
+            print("setWebhook failed, polling:", e, flush=True)
+    return asyncio.create_task(tg_poll())
+
+
+@app.post("/api/tg/webhook/{p}")
+async def tg_hook(p: str, request: Request):
+    if not hmac.compare_digest(p, TG_PATH) or request.headers.get("x-telegram-bot-api-secret-token") != TG_PATH:
+        raise HTTPException(404)
+    asyncio.create_task(tg_update(await request.json()))
+    return {"ok": True}
+
+
+@app.get("/api/pay/info")
+def pay_info(u: User = Depends(cur_user)):
+    return {"price_text": PRICE_TEXT, "usdt": PRICE_USDT, "days": PRO_DAYS, "requisites": PAY_REQ, "manual": bool(PAY_REQ and bot_ready()), "crypto": bool(CRYPTO_TOKEN),
+            "pro": u.pro, "until": PRO.get(u.sub, {}).get("until"), "admin": u.admin}
+
+
+class ManualBody(BaseModel):
+    image: str = Field(max_length=8_000_000)
+    note: str = Field("", max_length=300)
+
+
+@app.post("/api/pay/manual")
+async def pay_manual(b: ManualBody, u: User = Depends(cur_user)):
+    if not (PAY_REQ and bot_ready()):
+        raise HTTPException(503, "Ручная оплата не настроена владельцем")
+    m = re.match(r"^data:image/(png|jpeg|jpg|webp);base64,(.+)$", b.image, re.S)
+    if not m:
+        raise HTTPException(400, "Нужен скриншот чека (png/jpg/webp)")
+    try:
+        raw = base64.b64decode(m.group(2), validate=False)
+    except Exception:
+        raise HTTPException(400, "Файл повреждён")
+    if not 500 < len(raw) <= 5_000_000:
+        raise HTTPException(400, "Размер чека до 5 МБ")
+    if any(v["sub"] == u.sub and v["status"] == "pending" and v["method"] == "manual" for v in PAYMENTS.values()):
+        raise HTTPException(400, "У вас уже есть заявка на проверке — дождитесь решения")
+    rate(u, "payreq", 5, 86400)
+    pid = secrets.token_hex(4)
+    p = {"sub": u.sub, "email": u.email, "name": u.name, "method": "manual", "status": "pending", "ts": int(time.time()), "note": b.note.strip()}
+    ext = "jpg" if m.group(1) in ("jpeg", "jpg") else m.group(1)
+    try:
+        r = await asyncio.to_thread(tg_call, "sendPhoto", {"chat_id": TG_ADMIN, "caption": pay_caption(p, pid), "parse_mode": "HTML", "reply_markup": json.dumps(pay_buttons(pid))},
+                                    (raw, "image/" + ("jpeg" if ext == "jpg" else ext), ext))
+    except Exception as e:
+        raise HTTPException(502, f"Не удалось отправить заявку админу: {e}")
+    p["file_id"] = r["result"]["photo"][-1]["file_id"]
+    PAYMENTS[pid] = p
+    jsave("payments.json", PAYMENTS)
+    return {"ok": True, "id": pid}
+
+
+def crypto_call(method, params, post=False):
+    q = f"{CRYPTO_BASE}/{method}" + ("" if post else "?" + urllib.parse.urlencode(params))
+    req = urllib.request.Request(q, data=json.dumps(params).encode() if post else None, headers={"Crypto-Pay-API-Token": CRYPTO_TOKEN, "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            j = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(e.read()[:200].decode("utf-8", "replace"))
+    if not j.get("ok"):
+        raise RuntimeError(str(j.get("error")))
+    return j["result"]
+
+
+@app.post("/api/pay/crypto/create")
+async def pay_crypto_create(u: User = Depends(cur_user)):
+    if not CRYPTO_TOKEN:
+        raise HTTPException(503, "CryptoBot не настроен владельцем")
+    rate(u, "cryptoinv", 6, 3600)
+    pid = secrets.token_hex(4)
+    try:
+        inv = await asyncio.to_thread(crypto_call, "createInvoice", {"asset": "USDT", "amount": f"{PRICE_USDT:g}", "description": "CYBERDECK PRO", "payload": pid, "expires_in": 3600}, True)
+    except Exception as e:
+        raise HTTPException(502, f"CryptoBot: {e}")
+    PAYMENTS[pid] = {"sub": u.sub, "email": u.email, "name": u.name, "method": "crypto", "status": "pending", "ts": int(time.time()), "invoice": inv["invoice_id"]}
+    jsave("payments.json", PAYMENTS)
+    return {"id": pid, "url": inv.get("bot_invoice_url") or inv.get("pay_url")}
+
+
+@app.get("/api/pay/crypto/status")
+async def pay_crypto_status(id: str, u: User = Depends(cur_user)):
+    p = PAYMENTS.get(id)
+    if not p or p["sub"] != u.sub or p["method"] != "crypto":
+        raise HTTPException(404, "Счёт не найден")
+    if p["status"] == "pending":
+        try:
+            res = await asyncio.to_thread(crypto_call, "getInvoices", {"invoice_ids": str(p["invoice"])})
+            items = res.get("items", []) if isinstance(res, dict) else res
+            st = items[0]["status"] if items else "?"
+        except Exception:
+            st = "?"
+        if st == "paid":
+            grant_pro(u.sub, PRO_DAYS)
+            p["status"], p["done"] = "approved", int(time.time())
+            jsave("payments.json", PAYMENTS)
+            if bot_ready():
+                with contextlib.suppress(Exception):
+                    await asyncio.to_thread(tg_call, "sendMessage", {"chat_id": TG_ADMIN, "parse_mode": "HTML", "text": f"💰 CryptoBot: оплачен PRO #{id}\n{htmlmod.escape(u.name)} · {htmlmod.escape(u.email)}"})
+        elif st in ("expired",):
+            p["status"] = "expired"
+            jsave("payments.json", PAYMENTS)
+    return {"status": p["status"], "pro": is_pro_sub(u.sub, u.email)}
+
+
+class FbBody(BaseModel):
+    kind: str = Field(pattern="^(review|idea)$")
+    text: str = Field(min_length=5, max_length=1000)
+    rating: int = Field(0, ge=0, le=5)
+
+
+@app.post("/api/feedback")
+async def feedback(b: FbBody, u: User = Depends(cur_user)):
+    rate(u, "fb", 3, 3600)
+    text, name = htmlmod.escape(b.text.strip()), htmlmod.escape(u.name)
+    with open(DATA / "feedback.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps({"ts": int(time.time()), "kind": b.kind, "email": u.email, "name": u.name, "rating": b.rating, "text": b.text}, ensure_ascii=False) + "\n")
+    sent = False
+    if TG_TOKEN:
+        try:
+            if b.kind == "review" and TG_CHANNEL:
+                stars = ("⭐" * b.rating + "\n") if b.rating else ""
+                await asyncio.to_thread(tg_call, "sendMessage", {"chat_id": TG_CHANNEL, "parse_mode": "HTML", "text": f"💬 <b>Отзыв о CYBERDECK</b>\n{stars}\n{text}\n\n— {name}"})
+                sent = True
+            elif b.kind == "idea" and TG_ADMIN:
+                await asyncio.to_thread(tg_call, "sendMessage", {"chat_id": TG_ADMIN, "parse_mode": "HTML", "text": f"💡 <b>Пожелание по улучшению</b>\n👤 {name} · {htmlmod.escape(u.email)}{' ⭐PRO' if u.pro else ''}\n\n{text}"})
+                sent = True
+        except Exception as e:
+            print("feedback tg error:", e, flush=True)
+    return {"ok": True, "sent": sent}
+
+
+# ----------------------------------------------------------------- PRO: глубокий аудит (только по проверенным доменам)
+pro = APIRouter(prefix="/api/pro")
+
+
+def pro_user(u: User = Depends(cur_user)) -> User:
+    if not (u.pro or u.admin):
+        raise HTTPException(402, "Нужен тариф PRO")
+    return u
+
+
+def doh(name, t, do=False):
+    try:
+        return http_json(f"https://dns.google/resolve?name={urllib.parse.quote(name)}&type={t}" + ("&do=1" if do else ""), timeout=8)
+    except Exception:
+        return {}
+
+
+def txts(name):
+    return [re.sub(r'"\s*"', "", a["data"]).strip('"') for a in doh(name, "TXT").get("Answer", []) if a.get("type") == 16]
+
+
+def vtoken(sub, domain):
+    return sign(f"verify|{sub}|{domain}")[:24]
+
+
+def is_verified(u: User, host: str) -> bool:
+    host = host.lower()
+    return u.admin or any(v.get("verified") and (host == d or host.endswith("." + d)) for d, v in VERIFIED.get(u.sub, {}).items())
+
+
+class DomBody(BaseModel):
+    domain: str = Field(max_length=253)
+
+
+@pro.post("/domain/start")
+async def p_dom_start(b: DomBody, u: User = Depends(pro_user)):
+    d = clean_domain(b.domain)
+    tok = vtoken(u.sub, d)
+    VERIFIED.setdefault(u.sub, {}).setdefault(d, {"verified": False, "ts": int(time.time())})
+    jsave("verified.json", VERIFIED)
+    return {"domain": d, "token": tok, "dns": f"cyberdeck-verify={tok}", "file": "/.well-known/cyberdeck-verify.txt"}
+
+
+@pro.post("/domain/check")
+async def p_dom_check(b: DomBody, u: User = Depends(pro_user)):
+    d = clean_domain(b.domain)
+    tok = vtoken(u.sub, d)
+    recs = await asyncio.gather(asyncio.to_thread(txts, d), asyncio.to_thread(txts, "_cyberdeck." + d))
+    ok = any(tok in t for r in recs for t in r)
+    if ok:
+        VERIFIED.setdefault(u.sub, {})[d] = {"verified": True, "ts": int(time.time())}
+        jsave("verified.json", VERIFIED)
+    return {"domain": d, "verified": ok}
+
+
+@pro.get("/domains")
+def p_domains(u: User = Depends(pro_user)):
+    return {"domains": [{"domain": d, "verified": v.get("verified", False), "token": vtoken(u.sub, d)} for d, v in VERIFIED.get(u.sub, {}).items()]}
+
+
+class DeepBody(BaseModel):
+    host: str = Field(max_length=253)
+    ports: str = Field("top1000", max_length=120)
+    cve: bool = True
+
+
+TOP1000 = sorted(set(range(1, 1025)) | set(TOP_PORTS) | {1433, 1521, 2375, 2376, 3000, 3306, 4443, 5000, 5432, 5601, 5900, 6379, 8000, 8080, 8443, 8888, 9000, 9200, 27017})
+
+
+def _nvd(product, version):
+    j = http_json("https://services.nvd.nist.gov/rest/json/cves/2.0?keywordSearch=" + urllib.parse.quote(f"{product} {version}") + "&resultsPerPage=20", None, 20)
+    rows = []
+    for it in j.get("vulnerabilities", []):
+        c = it["cve"]
+        m = next((c.get("metrics", {}).get(k)[0] for k in ("cvssMetricV31", "cvssMetricV40", "cvssMetricV30", "cvssMetricV2") if c.get("metrics", {}).get(k)), None)
+        cv = (m or {}).get("cvssData", {})
+        rows.append({"id": c["id"], "score": cv.get("baseScore") or 0, "sev": cv.get("baseSeverity") or (m or {}).get("baseSeverity"),
+                     "desc": next((d["value"] for d in c.get("descriptions", []) if d["lang"] == "en"), "")[:160]})
+    rows.sort(key=lambda r: r["score"], reverse=True)
+    return rows[:3]
+
+
+@pro.post("/deepscan")
+async def p_deepscan(b: DeepBody, u: User = Depends(pro_user)):
+    host = b.host.strip().lower()
+    if not DOMAIN_RE.match(host):
+        raise HTTPException(400, "Нужен домен (проверенный), например srv.example.com")
+    if not is_verified(u, host):
+        raise HTTPException(403, "Домен не подтверждён. Сначала пройдите верификацию (карточка «Верификация домена»)")
+    rate(u, "deepscan", 2, 120)
+    ip = await asyncio.to_thread(public_ip, host)
+    if not u.admin:  # доказательство контроля именно над ЭТИМ сервером: файл с токеном по HTTP
+        root = next(d for d, v in VERIFIED[u.sub].items() if v.get("verified") and (host == d or host.endswith("." + d)))
+        try:
+            _, _, body = await asyncio.to_thread(_fetch, "http", host, 80, "/.well-known/cyberdeck-verify.txt", "GET", 600)
+        except Exception:
+            body = b""
+        if vtoken(u.sub, root) not in body.decode("utf-8", "replace"):
+            raise HTTPException(403, f"Для скана сервера положите файл http://{host}/.well-known/cyberdeck-verify.txt с содержимым: {vtoken(u.sub, root)}")
+    spec = b.ports.strip().lower()
+    try:
+        ports = TOP1000 if spec in ("", "top1000") else parse_ports(spec, 10000, 10000)
+    except ValueError:
+        raise HTTPException(400, "Порты: top1000, 22,80,443 или диапазон до 10000 портов (1-10000)")
+    t0, sem = time.time(), asyncio.Semaphore(200)
+    res = sorted([r for r in await asyncio.gather(*(probe(ip, p, sem) for p in ports)) if r], key=lambda r: r["port"])
+    cves = []
+    if b.cve:
+        seen = set()
+        for r in res:
+            mm = re.search(r"\b([A-Za-z][A-Za-z0-9.+_-]{2,24})[/_ -]v?(\d+\.\d+(?:\.\d+)?)", r["banner"] or "")
+            if not mm or mm.group(1).lower() in ("http", "https", "ssh", "smtp") or mm.group(0) in seen or len(seen) >= 4:
+                continue
+            seen.add(mm.group(0))
+            try:
+                rows = await asyncio.to_thread(_nvd, mm.group(1), mm.group(2))
+            except Exception:
+                rows = []
+            cves.append({"port": r["port"], "product": mm.group(1), "version": mm.group(2), "cves": rows})
+            await asyncio.sleep(1.2)
+    return {"host": host, "ip": ip, "scanned": len(ports), "open": res, "cves": cves, "sec": round(time.time() - t0, 1)}
+
+
+EXPOSE = [("/.git/HEAD", "ref:", "КРИТИЧНО: открыт .git — утечка исходников"), ("/.env", "=", "КРИТИЧНО: открыт .env — возможны ключи и пароли"), ("/.svn/entries", "", "ВЫСОКО: открыт .svn"),
+          ("/phpinfo.php", "phpinfo", "ВЫСОКО: phpinfo раскрывает конфигурацию"), ("/server-status", "Apache", "СРЕДНЕ: открыт server-status"), ("/actuator/env", "", "ВЫСОКО: Spring Actuator /env"),
+          ("/actuator/health", "status", "ИНФО: Actuator health"), ("/swagger.json", "swagger", "СРЕДНЕ: открыта Swagger-схема API"), ("/openapi.json", "openapi", "СРЕДНЕ: открыта OpenAPI-схема"),
+          ("/api/docs", "", "ИНФО: документация API"), ("/wp-login.php", "", "ИНФО: WordPress login"), ("/admin", "", "ИНФО: страница /admin"), ("/backup.zip", "", "ВЫСОКО: бэкап в корне"),
+          ("/config.json", "", "СРЕДНЕ: открыт config.json"), ("/.DS_Store", "", "СРЕДНЕ: .DS_Store раскрывает структуру"), ("/crossdomain.xml", "", "ИНФО: crossdomain.xml"),
+          ("/.well-known/security.txt", "Contact", "ОК: есть security.txt")]
+
+
+@pro.post("/webaudit")
+async def p_webaudit(b: TargetBody, u: User = Depends(pro_user)):
+    sc, host, port, _ = _parse_target(b.url)
+    if not is_verified(u, host):
+        raise HTTPException(403, "Домен не подтверждён (карточка «Верификация домена»)")
+    rate(u, "webaudit", 4, 120)
+    sem = asyncio.Semaphore(6)
+
+    async def chk(path, needle, msg):
+        async with sem:
+            try:
+                st, _, body = await asyncio.to_thread(_fetch, sc, host, port, path, "GET", 800)
+            except Exception:
+                return None
+        code = st.split(" ")[1] if " " in st else "?"
+        if code != "200":
+            return None
+        if needle and needle.lower() not in body.decode("utf-8", "replace").lower():
+            return None
+        return {"path": path, "msg": msg}
+    found = [r for r in await asyncio.gather(*(chk(*e) for e in EXPOSE)) if r]
+    methods = []
+    for mth in ("TRACE", "OPTIONS"):
+        try:
+            st, hl, _ = await asyncio.to_thread(_fetch, sc, host, port, "/", mth, 2000)
+            methods.append({"method": mth, "status": st, "allow": dict(hl).get("allow", "")})
+        except Exception:
+            pass
+    return {"host": host, "found": found, "methods": methods}
+
+
+@pro.get("/mail")
+async def p_mail(domain: str, u: User = Depends(pro_user)):
+    d = clean_domain(domain)
+    rate(u, "mail", 10)
+    sel = ["default", "google", "selector1", "selector2", "k1", "k2", "mail", "dkim", "s1", "s2", "smtp", "zoho", "mandrill"]
+    r = await asyncio.gather(asyncio.to_thread(txts, d), asyncio.to_thread(txts, "_dmarc." + d), asyncio.to_thread(txts, "_mta-sts." + d), asyncio.to_thread(txts, "_smtp._tls." + d),
+                             asyncio.to_thread(txts, "default._bimi." + d), asyncio.to_thread(doh, d, "A", True), *(asyncio.to_thread(txts, f"{s}._domainkey.{d}") for s in sel))
+    root, dmarc, sts, tlsrpt, bimi, dn = r[:6]
+    spf = next((t for t in root if t.lower().startswith("v=spf1")), None)
+    out = []
+    if spf:
+        lk = len(re.findall(r"\b(include:|a\b|mx\b|ptr\b|exists:|redirect=)", spf))
+        out.append((("bad" if re.search(r"\+all|\?all", spf) else "warn" if "~all" in spf else "ok"), f"SPF: {spf[:160]}"))
+        out.append(("bad" if lk > 10 else "ok", f"SPF DNS-lookups ≈ {lk} (лимит 10)"))
+    else:
+        out.append(("bad", "SPF: нет записи"))
+    dm = next((t for t in dmarc if "v=dmarc1" in t.lower()), None)
+    if dm:
+        pol = (re.search(r"p=(\w+)", dm) or [0, "?"])[1]
+        out.append(("ok" if pol in ("quarantine", "reject") else "warn", f"DMARC: p={pol}" + ("" if "rua=" in dm else " · нет rua (нет отчётов)") + f" · {dm[:100]}"))
+    else:
+        out.append(("bad", "DMARC: нет записи"))
+    dk = [s for s, t in zip(sel, r[6:]) if any("v=dkim1" in x.lower() or "p=" in x for x in t)]
+    out.append(("ok" if dk else "warn", "DKIM-селекторы: " + (", ".join(dk) if dk else "типовые не найдены (могут быть нестандартные)")))
+    out.append(("ok" if any("STSv1" in t for t in sts) else "warn", "MTA-STS: " + ("есть" if sts else "нет")))
+    out.append(("ok" if tlsrpt else "dim", "TLS-RPT: " + ("есть" if tlsrpt else "нет")))
+    out.append(("ok" if bimi else "dim", "BIMI: " + ("есть" if bimi else "нет")))
+    out.append(("ok" if dn.get("AD") else "warn", "DNSSEC: " + ("подпись валидна (AD)" if dn.get("AD") else "не включён / не валидируется")))
+    return {"domain": d, "rows": out}
+
+
+TAKEOVER = ("herokuapp.com", "herokudns.com", "github.io", "s3.amazonaws.com", "s3-website", "azurewebsites.net", "cloudapp.net", "trafficmanager.net", "blob.core.windows.net", "cloudfront.net",
+            "fastly.net", "myshopify.com", "readthedocs.io", "bitbucket.io", "ghost.io", "surge.sh", "netlify.app", "wordpress.com", "zendesk.com", "statuspage.io", "unbouncepages.com",
+            "helpscoutdocs.com", "tumblr.com", "webflow.io", "pantheonsite.io", "cargocollective.com", "uservoice.com", "freshdesk.com", "elasticbeanstalk.com")
+
+
+@pro.get("/takeover")
+async def p_takeover(domain: str, u: User = Depends(pro_user)):
+    d = clean_domain(domain)
+    rate(u, "takeover", 3, 300)
+    try:
+        j = await asyncio.to_thread(http_json, f"https://crt.sh/?q=%25.{d}&output=json", None, 40)
+    except Exception as e:
+        raise HTTPException(502, f"crt.sh не ответил: {e}")
+    names = sorted({n.strip().lower().lstrip("*.") for row in j for n in str(row.get("name_value", "")).split("\n") if n.strip().lower().lstrip("*.").endswith(d)})[:80]
+    sem = asyncio.Semaphore(8)
+
+    async def one(n):
+        async with sem:
+            c = await asyncio.to_thread(doh, n, "CNAME")
+            a = await asyncio.to_thread(doh, n, "A")
+        cn = next((x["data"].rstrip(".") for x in c.get("Answer", []) if x.get("type") == 5), None)
+        ips = [x["data"] for x in a.get("Answer", []) if x.get("type") == 1]
+        risk = None
+        if cn and any(cn.endswith(t) or t in cn for t in TAKEOVER):
+            tgt = await asyncio.to_thread(doh, cn, "A")
+            risk = "high" if tgt.get("Status") == 3 else "check"
+        return {"name": n, "cname": cn, "ips": ips[:3], "risk": risk, "dead": a.get("Status") == 3 and not cn}
+    rows = await asyncio.gather(*(one(n) for n in names))
+    return {"domain": d, "count": len(rows), "rows": sorted(rows, key=lambda r: {"high": 0, "check": 1, None: 2}[r["risk"]])}
+
+
+app.include_router(pro, dependencies=[Depends(cur_user)])
+
+
+class NameBody(BaseModel):
+    name: str = Field(min_length=2, max_length=32)
+
+
+@app.post("/api/profile/name")
+def set_name(b: NameBody, request: Request, response: Response, u: User = Depends(cur_user)):
+    name = re.sub(r"\s+", " ", b.name).strip()
+    if not 2 <= len(name) <= 32 or re.search(r"[<>]", name):
+        raise HTTPException(400, "Имя: 2–32 символа, без < >")
+    if u.sub != "local":
+        with _db_lock:
+            db = jload("users.json", {})
+            db.setdefault(u.sub, {})["custom_name"] = name
+            jsave("users.json", db)
+    set_session(response, request, {"s": u.sub, "e": u.email, "n": name, "p": u.picture})
+    return {"ok": True, "name": name}
 
 
 app.include_router(cyber, dependencies=[Depends(cur_user)])

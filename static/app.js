@@ -63,24 +63,24 @@ const loadGis = () => new Promise((res, rej) => {
   const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.async = true; s.onload = res; s.onerror = () => rej(new Error('gsi')); document.head.appendChild(s);
 });
 async function onCred(resp) {
-  $('#login-err').textContent = ''; $('#recog').classList.remove('hidden'); $('#g-btn').classList.add('hidden');
+  $('#login-err').textContent = ''; $('#recog').classList.remove('hidden'); $('#g-wrap').classList.add('hidden');
   try {
     const r = await post('/api/auth/google', { credential: resp.credential });
     try { localStorage.setItem('cd_seen', '1'); } catch (e) { }
     ME = await api('/api/me'); await enter(r.new);
-  } catch (e) { $('#recog').classList.add('hidden'); $('#g-btn').classList.remove('hidden'); $('#login-err').textContent = e.message; }
+  } catch (e) { $('#recog').classList.add('hidden'); $('#g-wrap').classList.remove('hidden'); $('#login-err').textContent = e.message; }
 }
 async function showLogin() {
   if (started) { location.reload(); return; }
-  $('#login').classList.remove('hidden');
+  $('#login').classList.remove('hidden'); startRain();
   if (CFG.password_login) { $('#pw-form').classList.remove('hidden'); $('#login-sub').textContent = 'ЛОКАЛЬНЫЙ ВХОД ПО ПАРОЛЮ (GOOGLE_CLIENT_ID не задан)'; $('#pw').focus(); return; }
   const returning = seen();
-  if (returning) { $('#recog').classList.remove('hidden'); $('#g-btn').classList.add('hidden'); $('#login-hint').classList.add('hidden'); }
-  const reveal = () => { $('#recog').classList.add('hidden'); $('#g-btn').classList.remove('hidden'); $('#login-hint').classList.remove('hidden'); };
+  if (returning) { $('#recog').classList.remove('hidden'); $('#g-wrap').classList.add('hidden'); $('#login-hint').classList.add('hidden'); }
+  const reveal = () => { $('#recog').classList.add('hidden'); $('#g-wrap').classList.remove('hidden'); $('#login-hint').classList.remove('hidden'); };
   try {
     await loadGis();
     google.accounts.id.initialize({ client_id: CFG.google_client_id, callback: onCred, auto_select: true, cancel_on_tap_outside: false, itp_support: true });
-    google.accounts.id.renderButton($('#g-btn'), { theme: 'filled_black', size: 'large', shape: 'rectangular', text: 'continue_with', width: 280, locale: 'ru' });
+    google.accounts.id.renderButton($('#g-btn'), { theme: 'filled_black', size: 'large', shape: 'rectangular', text: 'continue_with', width: 300, locale: 'ru' });
     google.accounts.id.prompt(n => { if (n.isNotDisplayed && (n.isNotDisplayed() || n.isSkippedMoment())) reveal(); });
     if (returning) setTimeout(reveal, 6000);
   } catch (e) { reveal(); $('#login-err').textContent = 'Не удалось загрузить вход Google (проверь интернет / блокировщик).'; }
@@ -112,8 +112,9 @@ async function enter(first) {
   await boot(first);
   $('#app').classList.remove('hidden'); $('#app').classList.add('enter'); sfx.whoosh();
   [0, 1, 2, 3, 4].forEach(i => setTimeout(() => sfx.pop(i), 250 + i * 170));
-  initChrome(); if (ME.shell) newTerm(); else $('#term-panes').innerHTML = '<div class="note">Терминал и запуск кода отключены владельцем сервера для публичных аккаунтов.<br>Редактор файлов и «Кибер-лаборатория» работают.</div>';
-  connectStats(); initGlobe(); initCyber(); initEditorUi(); loadSysinfo(); locate(); startLoop();
+  initChrome(); applyLayout(); connectStats(); initGlobe(); initCyber(); initEditorUi(); loadSysinfo(); locate(); startLoop();
+  setInterval(refreshMe, 60000); document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshMe(); });
+  await welcome(() => { if (ME.shell) newTerm(); else $('#term-panes').innerHTML = '<div class="note">Терминал и запуск кода отключены владельцем сервера для публичных аккаунтов.<br>Редактор файлов и «Кибер-лаборатория» работают. Тариф PRO открывает углублённый аудит.</div>'; updateMkeys(); });
 }
 
 /* ---------------------------------------------------------------- chrome */
@@ -123,27 +124,27 @@ function initChrome() {
   snd.onclick = () => { sfx.toggle(); paint(); }; paint();
   const tick = () => { const d = new Date(); $('#hdr-clock').textContent = d.toLocaleTimeString('ru-RU') + ' · ' + d.toLocaleDateString('ru-RU'); };
   tick(); setInterval(tick, 1000); updateClientInfo(); setInterval(updateClientInfo, 1000);
-  const u = $('#btn-user'); u.innerHTML = (ME.picture ? `<img src="${esc(ME.picture)}" referrerpolicy="no-referrer" alt="">` : '') + `<span>${esc(ME.name)}</span>`;
-  u.onclick = async () => { if (!confirm('Выйти из аккаунта?')) return; try { await post('/api/logout', {}); } catch (e) { } try { localStorage.removeItem('cd_seen'); google.accounts.id.disableAutoSelect(); } catch (e) { } location.reload(); };
-  $('#btn-agent').onclick = openAgent; $('#agent-x').onclick = () => $('#agent-modal').classList.add('hidden');
+  initUserUi(); $('#btn-agent').onclick = openAgent;
   window.addEventListener('resize', () => { if (activeTerm) fitTerm(activeTerm); });
 }
 function switchTab(name) {
+  document.body.classList.remove('m-data'); $$('#mnav button').forEach(b => b.classList.toggle('active', b.dataset.m === name));
   $$('#main-tabs button').forEach(x => x.classList.toggle('active', x.dataset.tab === name));
   $$('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + name));
   if (name === 'terminal' && activeTerm) requestAnimationFrame(() => { fitTerm(activeTerm); activeTerm.xt.focus(); });
   if (name === 'editor') initEditor();
+  updateMkeys();
 }
 async function openAgent() {
-  const m = $('#agent-modal'), b = $('#agent-body'); m.classList.remove('hidden');
+  const b = openModal('ПОДКЛЮЧИТЬ НОУТБУК', '…');
   if (!ME.cloud) { b.innerHTML = '<p class="ok">CYBERDECK запущен локально — ты уже видишь метрики этого компьютера. Агент нужен только для облачной версии.</p>'; return; }
-  b.textContent = '…';
   try {
     const t = await api('/api/agent/token');
-    b.innerHTML = `<p>Сайт работает в облаке, поэтому он видит <b>облачный сервер</b>, а не твой ноутбук. Чтобы видеть реальные данные ноутбука:</p>
-    <p>1) Установи Python и <code>pip install psutil</code><br>2) Скачай папку проекта (нужны agent.py и statscol.py)<br>3) Запусти на ноутбуке:</p>
-    <code>python agent.py --url ${esc(location.origin)} --token ${esc(t.token)}</code>
-    <p class="${t.online ? 'ok' : 'warn'}">${t.online ? 'Агент сейчас онлайн ✔' : 'Агент пока не подключён'}</p><p class="dim">Токен личный — не показывай его другим.</p>`;
+    b.innerHTML = `<p>Сайт в облаке видит <b>облачный сервер</b>, а не твой ноутбук. Подключи ноутбук <b>один раз</b> — дальше всё запоминается и работает само.</p>
+    <h5>ОДИН РАЗ</h5><p>1) <code>pip install psutil</code>2) Скачай папку проекта (agent.py + statscol.py) и запусти на ноутбуке:</p>
+    <code>python agent.py --url ${esc(location.origin)} --token ${esc(t.token)} --install</code>
+    <p class="dim"><b>--install</b> добавляет автозапуск: после перезагрузки агент стартует сам, повторно вводить ничего не нужно.</p>
+    <p class="${t.online ? 'ok' : t.linked ? 'warn' : 'dim'}">${t.online ? 'Агент сейчас онлайн ✔' : t.linked ? 'Ноутбук привязан, но сейчас не в сети (последний раз: ' + new Date(t.last * 1000).toLocaleString('ru-RU') + ')' : 'Агент пока не подключён'}</p><p class="dim">Токен личный — не показывай его другим.</p>`;
   } catch (e) { b.textContent = e.message; }
 }
 
@@ -153,14 +154,14 @@ const sendResize = t => { if (t.ws.readyState === 1) t.ws.send(JSON.stringify({ 
 const fitTerm = t => { try { t.fit.fit(); } catch (e) { } };
 function newTerm() {
   const id = ++termSeq, el = document.createElement('div'); el.className = 'term-pane'; $('#term-panes').appendChild(el);
-  const xt = new Terminal({ fontFamily: '"Share Tech Mono", monospace', fontSize: 14, cursorBlink: true, scrollback: 5000, theme: { background: '#04070b', foreground: '#aef6ff', cursor: '#00e5ff', selectionBackground: '#0b4254' } });
+  const xt = new Terminal({ fontFamily: '"Share Tech Mono", monospace', fontSize: document.body.classList.contains('m') ? 12 : 14, cursorBlink: true, scrollback: 5000, theme: { background: '#04070b', foreground: '#aef6ff', cursor: '#00e5ff', selectionBackground: '#0b4254' } });
   const fit = new FitAddon.FitAddon(); xt.loadAddon(fit); xt.open(el);
   const ws = new WebSocket(`${wsProto}//${location.host}/ws/term`); ws.binaryType = 'arraybuffer';
   const t = { id, el, xt, fit, ws, label: 'TERM ' + id };
   t.ready = new Promise(res => { ws.onopen = () => { fitTerm(t); sendResize(t); setTimeout(res, 450); }; });
   ws.onmessage = e => xt.write(typeof e.data === 'string' ? e.data : new Uint8Array(e.data));
   ws.onclose = ev => xt.write(ev.code === 4429 ? '\r\n\x1b[33m[лимит терминалов для аккаунта]\x1b[0m\r\n' : '\r\n\x1b[31m[сессия закрыта]\x1b[0m\r\n');
-  xt.onData(d => { sfx.key(); if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'i', d })); });
+  xt.onData(d => { sfx.key(); if (ctrlSticky && d.length === 1) { d = String.fromCharCode(d.toUpperCase().charCodeAt(0) & 31); ctrlSticky = false; $$('#mkeys .ctl').forEach(b => b.classList.remove('on')); } if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'i', d })); });
   xt.onResize(() => sendResize(t));
   const btn = document.createElement('button'); btn.onclick = () => activateTerm(t);
   btn.oncontextmenu = ev => { ev.preventDefault(); closeTerm(t); }; btn.title = 'Правый клик — закрыть';
@@ -269,7 +270,7 @@ function renderStats(s) {
   pushPt(charts.cpu, t, s.cpu_total); pushPt(charts.net, t, s.net.up + s.net.down);
   const i = s.info || {}, laptop = s.source === 'laptop';
   const hb = $('#hdr-badge'); hb.className = 'badge ' + (laptop || !s.cloud ? 'ok' : 'warn');
-  hb.textContent = laptop ? 'ДАННЫЕ: ТВОЙ НОУТБУК (АГЕНТ)' : s.cloud ? 'ДАННЫЕ: ОБЛАЧНЫЙ СЕРВЕР, НЕ НОУТБУК' : 'ДАННЫЕ: ЭТОТ КОМПЬЮТЕР (ЛОКАЛЬНО)';
+  hb.textContent = laptop ? 'ДАННЫЕ: ТВОЙ НОУТБУК (АГЕНТ)' : s.cloud ? (s.agent_linked ? 'НОУТБУК НЕ В СЕТИ — ПОКАЗАН СЕРВЕР (запусти agent.py)' : 'ДАННЫЕ: ОБЛАЧНЫЙ СЕРВЕР, НЕ НОУТБУК') : 'ДАННЫЕ: ЭТОТ КОМПЬЮТЕР (ЛОКАЛЬНО)';
   $('#cpu-total').textContent = s.cpu_total.toFixed(0) + '%';
   const cores = $('#cores'); if (cores.children.length !== s.cpu.length) cores.innerHTML = s.cpu.map(() => '<div><i></i></div>').join('');
   s.cpu.forEach((v, k) => { cores.children[k].firstChild.style.height = v + '%'; cores.children[k].title = 'ядро ' + k + ': ' + v + '%'; });
@@ -491,8 +492,9 @@ function initCyber() {
   const grp = t => { const d = document.createElement('div'); d.className = 'grp'; d.textContent = t; root.appendChild(d); };
   const card = (title, note, inputs, btns, extra = '') => {
     const d = document.createElement('div'); d.className = 'card';
-    d.innerHTML = `<h4>${title}</h4>${note ? `<small>${note}</small>` : ''}${inputs.map(i => i.area ? `<textarea data-k="${i.id}" rows="${i.rows || 2}" placeholder="${esc(i.ph || '')}"></textarea>` : i.sel ? `<select data-k="${i.id}">${i.sel.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select>` : i.file ? `<input type="file" data-k="${i.id}">` : `<input data-k="${i.id}" placeholder="${esc(i.ph || '')}" value="${esc(i.val || '')}" autocomplete="off" spellcheck="false">`).join('')}${extra}<div class="row">${btns.map((b, n) => `<button data-b="${n}">${b[0]}</button>`).join('')}</div><pre></pre>`;
+    d.innerHTML = `<h4>${title}</h4>${note ? `<small>${note}</small>` : ''}${inputs.map(i => i.area ? `<textarea data-k="${i.id}" rows="${i.rows || 2}" placeholder="${esc(i.ph || '')}"></textarea>` : i.sel ? `<select data-k="${i.id}">${i.sel.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select>` : i.file ? `<input type="file" data-k="${i.id}">` : `<input data-k="${i.id}" placeholder="${esc(i.ph || '')}" value="${esc(i.val || '')}" autocomplete="off" spellcheck="false">`).join('')}${extra}<div class="row">${btns.map((b, n) => `<button data-b="${n}">${b[0]}</button>`).join('')}</div><pre></pre>${ME.pro ? '<button class="exp" data-x>⬇ ОТЧЁТ TXT</button>' : ''}`;
     root.appendChild(d); const pre = $('pre', d);
+    const xb = $('[data-x]', d); if (xb) xb.onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([pre.innerText], { type: 'text/plain' })); a.download = 'cyberdeck-report-' + Date.now() + '.txt'; a.click(); };
     const vals = () => Object.fromEntries($$('[data-k]', d).map(e => [e.dataset.k, e.type === 'file' ? e.files[0] : e.value]));
     $$('[data-b]', d).forEach(b => b.onclick = async () => { pre.textContent = '…'; try { pre.innerHTML = await btns[+b.dataset.b][1](vals(), d); } catch (e) { pre.innerHTML = '<span class="bad">' + esc(e.message) + '</span>'; } });
     return d;
@@ -540,7 +542,159 @@ function initCyber() {
       const m = r.range.split('\n').map(l => l.trim().split(':')).find(([s]) => s === h.slice(5)); return m && +m[1] > 0 ? `<span class="bad">✘ найден в утечках ${(+m[1]).toLocaleString('ru-RU')} раз — не используйте</span>` : '<span class="ok">✔ в известных утечках не найден</span>'; }]]);
   card('ГЕНЕРАТОР ПАРОЛЕЙ', 'криптостойкий (crypto.getRandomValues)', [{ id: 'n', ph: 'длина', val: '20' }], [['СОЗДАТЬ', async v => { const n = Math.max(8, Math.min(+v.n || 20, 128)), set = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#$%^&*-_=+?', lim = Math.floor(2 ** 32 / set.length) * set.length, buf = new Uint32Array(1); let out = '';
     while (out.length < n) { crypto.getRandomValues(buf); if (buf[0] < lim) out += set[buf[0] % set.length]; } return esc(out) + '\n' + analyzePw(out); }]]);
+
+  grp('★ PRO · ГЛУБОКИЙ АУДИТ');
+  if (!ME.pro) {
+    const d = document.createElement('div'); d.className = 'card lock'; d.style.gridColumn = '1/-1';
+    d.innerHTML = `<h4>★ ДОСТУПНО НА ТАРИФЕ PRO</h4><small>Верификация доменов · глубокий скан 1–10000 портов с баннерами · автоматический подбор CVE под найденные версии · аудит экспозиции веб-сервера (.git, .env, backup, swagger…) · глубокий аудит почты (DKIM, MTA-STS, DNSSEC, BIMI) · радар захвата поддоменов (subdomain takeover) · выгрузка отчётов · повышенные лимиты.</small><div class="row"><button class="primary" id="go-pro">★ ПЕРЕЙТИ НА PRO</button></div>`;
+    root.appendChild(d); $('#go-pro', d).onclick = openPro;
+  } else {
+    card('ВЕРИФИКАЦИЯ ДОМЕНА', 'Подтверди, что домен твой — только тогда открываются глубокий скан и веб-аудит (защита от злоупотреблений). Способ: TXT-запись в DNS.', [{ id: 'd', ph: 'example.com' }], [
+      ['ПОЛУЧИТЬ ТОКЕН', async v => { const r = await post('/api/pro/domain/start', { domain: v.d }); return `1) Добавь DNS TXT-запись для <b>${esc(r.domain)}</b>:\n${esc(r.dns)}\n2) Нажми «ПРОВЕРИТЬ» (DNS обновляется от минут до часа).\n\nДля глубокого скана самого сервера ещё положи файл\nhttp://${esc(r.domain)}${esc(r.file)}\nс текстом: ${esc(r.token)}`; }],
+      ['ПРОВЕРИТЬ', async v => (await post('/api/pro/domain/check', { domain: v.d })).verified ? '<span class="ok">✔ домен подтверждён</span>' : '<span class="warn">TXT-запись пока не найдена</span>'],
+      ['МОИ ДОМЕНЫ', async () => (await api('/api/pro/domains')).domains.map(x => `${x.verified ? '<span class="ok">✔</span>' : '<span class="warn">…</span>'} ${esc(x.domain)}   токен: ${esc(x.token)}`).join('\n') || 'пока пусто']]);
+    card('ГЛУБОКИЙ СКАН + ПОДБОР CVE', 'top1000 или диапазон до 10000 портов · баннеры · уязвимости NVD под найденные версии. Только подтверждённые домены.', [{ id: 'h', ph: 'srv.example.com' }, { id: 'p', ph: 'top1000', val: 'top1000' }], [['СКАНИРОВАТЬ', async v => {
+      const r = await post('/api/pro/deepscan', { host: v.h, ports: v.p, cve: true });
+      return `${esc(r.host)} (${esc(r.ip)}) · ${r.scanned} портов · ${r.sec} с\n` + (r.open.map(o => `${String(o.port).padEnd(6)} <span class="${o.risky ? 'bad' : 'ok'}">ОТКРЫТ</span> ${esc(o.service).padEnd(12)} ${esc(o.banner)}${o.risky ? ' <span class="bad">⚠</span>' : ''}`).join('\n') || 'открытых портов нет') +
+        (r.cves.length ? '\n\n<b>УЯЗВИМОСТИ ПО ВЕРСИЯМ</b>\n' + r.cves.map(c => `порт ${c.port}: ${esc(c.product)} ${esc(c.version)}\n` + (c.cves.map(x => `  <span class="${sevCls(x.sev)}">${esc(x.id)} ${x.score}</span> ${esc(x.desc)}`).join('\n') || '  по версии ничего не найдено')).join('\n') : ''); }]]);
+    card('АУДИТ ЭКСПОЗИЦИИ ВЕБ-СЕРВЕРА', 'ищет открытые .git, .env, бэкапы, phpinfo, Swagger, Actuator; проверяет TRACE/OPTIONS. Только подтверждённые домены.', [{ id: 'u', ph: 'https://example.com' }], [['АУДИТ', async v => { const r = await post('/api/pro/webaudit', { url: v.u });
+      return `${esc(r.host)}\n` + (r.found.map(f => `<span class="${/КРИТИЧНО|ВЫСОКО/.test(f.msg) ? 'bad' : /СРЕДНЕ/.test(f.msg) ? 'warn' : 'ok'}">${esc(f.path)}</span> — ${esc(f.msg)}`).join('\n') || '<span class="ok">опасных открытых файлов не найдено</span>') + '\n\n' + r.methods.map(m => `${m.method}: ${esc(m.status)} ${esc(m.allow)}`).join('\n'); }]]);
+    card('ГЛУБОКИЙ АУДИТ ПОЧТЫ', 'SPF (лимит lookup), DMARC, DKIM-селекторы, MTA-STS, TLS-RPT, BIMI, DNSSEC — любой домен', [{ id: 'd', ph: 'example.com' }], [['АУДИТ', async v => (await G('/api/pro/mail?domain=', v.d)).rows.map(([c, t]) => `<span class="${c}">• ${esc(t)}</span>`).join('\n')]]);
+    card('РАДАР ЗАХВАТА ПОДДОМЕНОВ', 'поддомены из CT-логов → CNAME на сторонние сервисы → «висячие» записи (takeover). До 80 поддоменов.', [{ id: 'd', ph: 'example.com' }], [['ПРОСКАНИРОВАТЬ', async v => { const r = await G('/api/pro/takeover?domain=', v.d);
+      return `поддоменов: ${r.count}\n` + r.rows.map(x => `${x.risk === 'high' ? '<span class="bad">⚠ ВЫСОКИЙ РИСК</span>' : x.risk === 'check' ? '<span class="warn">проверь</span>' : '<span class="dim">·</span>'} ${esc(x.name)}${x.cname ? ' → ' + esc(x.cname) : ''}${x.ips.length ? ' [' + esc(x.ips.join(', ')) + ']' : x.dead ? ' <span class="dim">(нет записи)</span>' : ''}`).join('\n'); }]]);
+  }
   if (!A) { const d = document.createElement('div'); d.className = 'grp dim'; d.textContent = 'Сканер портов, LAN-радар и аудит машины доступны только владельцу сервера (CYBERDECK_ADMIN_EMAILS) — чтобы публичный сайт нельзя было использовать как сканер.'; root.appendChild(d); }
+}
+
+
+/* ---------------------------------------------------------------- адаптация под устройство */
+let ctrlSticky = false;
+function applyLayout() {
+  const m = innerWidth <= 1100;
+  document.body.classList.toggle('m', m);
+  if (!m) document.body.classList.remove('m-data');
+  updateMkeys(); if (activeTerm) requestAnimationFrame(() => fitTerm(activeTerm));
+}
+function updateMkeys() {
+  const k = $('#mkeys'); if (!k) return;
+  const show = document.body.classList.contains('m') && ME && ME.shell && $('#tab-terminal').classList.contains('active') && !document.body.classList.contains('m-data');
+  k.classList.toggle('hidden', !show);
+  if (show && !k.children.length) {
+    const keys = [['ESC', '\x1b'], ['TAB', '\t'], ['CTRL', 'ctrl'], ['↑', '\x1b[A'], ['↓', '\x1b[B'], ['←', '\x1b[D'], ['→', '\x1b[C'], ['/', '/'], ['-', '-'], ['~', '~'], ['|', '|'], ['^C', '\x03'], ['^D', '\x04']];
+    keys.forEach(([l, v]) => { const b = document.createElement('button'); b.textContent = l; if (v === 'ctrl') b.className = 'ctl';
+      b.addEventListener('pointerdown', e => e.preventDefault());
+      b.onclick = () => { if (v === 'ctrl') { ctrlSticky = !ctrlSticky; b.classList.toggle('on', ctrlSticky); return; } if (activeTerm && activeTerm.ws.readyState === 1) activeTerm.ws.send(JSON.stringify({ t: 'i', d: v })); if (activeTerm) activeTerm.xt.focus(); };
+      k.appendChild(b); });
+  }
+  if (show && activeTerm) requestAnimationFrame(() => fitTerm(activeTerm));
+}
+window.addEventListener('resize', applyLayout); window.addEventListener('orientationchange', () => setTimeout(applyLayout, 250));
+document.addEventListener('DOMContentLoaded', () => {
+  applyLayout();
+  $$('#mnav button').forEach(b => b.onclick = () => {
+    if (b.dataset.m === 'data') { document.body.classList.add('m-data'); $$('#mnav button').forEach(x => x.classList.toggle('active', x === b)); updateMkeys(); }
+    else switchTab(b.dataset.m);
+  });
+});
+
+/* ---------------------------------------------------------------- приветствие при запуске терминала */
+async function welcome(startTerm) {
+  const w = $('#welcome'), t = $('#w-t'), s = $('#w-s'), bar = $('#w-bar'); w.classList.remove('hidden', 'out'); bar.style.width = '0';
+  const head = 'Приветствуем вас, ', name = ME.name; let i = 0;
+  for (const ch of head) { t.innerHTML = esc(head.slice(0, ++i)) + '<i></i>'; sfx.key(); await sleep(34); }
+  let n = ''; for (const ch of name) { n += ch; t.innerHTML = esc(head) + '<b>' + esc(n) + '</b><i></i>'; sfx.key(); await sleep(50); }
+  const steps = ['загрузка окружения…', 'подключение рабочей папки…', 'запуск терминала…'];
+  for (let k = 0; k < steps.length; k++) { s.textContent = steps[k]; bar.style.width = ((k + 1) / steps.length * 100) + '%'; sfx.tick(); if (k === steps.length - 1) startTerm(); await sleep(360); }
+  sfx.granted(); w.classList.add('out'); await sleep(600); w.classList.add('hidden');
+  if (activeTerm) { fitTerm(activeTerm); activeTerm.xt.focus(); }
+}
+
+/* ---------------------------------------------------------------- вход: «матрица» */
+let rainOn = false;
+function startRain() {
+  if (rainOn) return; rainOn = true; const c = $('#rain'), g = c.getContext('2d'); let cols = [], fs = 16;
+  const size = () => { c.width = innerWidth; c.height = innerHeight; cols = Array(Math.ceil(c.width / fs)).fill(0).map(() => Math.random() * -50); }; size(); addEventListener('resize', size);
+  const chars = 'アイウエオカキクケコサシスセソ01{}<>/\\$#%&=+'; let last = 0;
+  const f = t => { if ($('#login').classList.contains('hidden')) { rainOn = false; return; } requestAnimationFrame(f); if (t - last < 60) return; last = t;
+    g.fillStyle = 'rgba(2,5,10,.12)'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#00e5ff'; g.font = fs + 'px monospace';
+    cols.forEach((y, i) => { g.fillText(chars[Math.random() * chars.length | 0], i * fs, y * fs); cols[i] = (y * fs > c.height && Math.random() > .975) ? 0 : y + 1; }); };
+  requestAnimationFrame(f);
+}
+
+/* ---------------------------------------------------------------- окна, меню профиля, настройки, отзывы, PRO */
+function toast(msg, cls = '') { const t = document.createElement('div'); t.className = 'toast ' + cls; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 4200); }
+function openModal(title, html) { $('#modal-t').textContent = title; const b = $('#modal-body'); b.innerHTML = html; $('#modal').classList.remove('hidden'); return b; }
+function closeModal() { $('#modal').classList.add('hidden'); $('#modal-body').innerHTML = ''; if (payTimer) { clearInterval(payTimer); payTimer = null; } }
+document.addEventListener('DOMContentLoaded', () => {
+  $('#modal-x').onclick = closeModal; $('#modal').addEventListener('pointerdown', e => { if (e.target.id === 'modal') closeModal(); });
+  window.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('#modal').classList.contains('hidden')) closeModal(); $('#user-menu').classList.add('hidden'); } });
+  document.addEventListener('pointerdown', e => { if (!e.target.closest('#user-wrap')) $('#user-menu').classList.add('hidden'); });
+});
+const fmtDate = ts => new Date(ts * 1000).toLocaleDateString('ru-RU');
+function paintUserBtn() { $('#btn-user').innerHTML = (ME.picture ? `<img src="${esc(ME.picture)}" referrerpolicy="no-referrer" alt="">` : '') + `<span>${esc(ME.name)}</span>`; }
+function renderMenu() {
+  const m = $('#user-menu');
+  m.innerHTML = `<div class="um-head">${ME.picture ? `<img src="${esc(ME.picture)}" referrerpolicy="no-referrer" alt="">` : ''}<div><b>${esc(ME.name)}<span class="tier ${ME.pro ? 'pro' : ''}">${ME.pro ? 'PRO' : 'FREE'}</span></b><small>${esc(ME.email)}</small></div></div>
+    <button class="um-item" data-a="settings">⚙ Настройки <span>›</span></button>
+    <button class="um-item pro" data-a="pro">★ ${ME.pro ? 'Тариф PRO' + (ME.pro_until ? ' · до ' + fmtDate(ME.pro_until) : '') : 'Перейти на тариф PRO'}</button>
+    <button class="um-item bad" data-a="logout">⎋ Выйти</button>`;
+  $$('.um-item', m).forEach(b => b.onclick = () => { m.classList.add('hidden'); ({ settings: openSettings, pro: openPro, logout }[b.dataset.a])(); });
+}
+function initUserUi() { paintUserBtn(); renderMenu(); $('#btn-user').onclick = () => { renderMenu(); $('#user-menu').classList.toggle('hidden'); }; }
+async function logout() { if (!confirm('Выйти из аккаунта?')) return; try { await post('/api/logout', {}); } catch (e) { } try { localStorage.removeItem('cd_seen'); google.accounts.id.disableAutoSelect(); } catch (e) { } location.reload(); }
+async function refreshMe() {
+  try { const was = ME.pro; const n = await api('/api/me'); Object.assign(ME, n); paintUserBtn(); renderMenu();
+    if (n.pro && !was) { toast('★ Тариф PRO активирован!', 'pro'); sfx.granted(); const r = $('#cyber-root'); r.innerHTML = ''; initCyber(); } } catch (e) { }
+}
+function openSettings() {
+  const b = openModal('НАСТРОЙКИ', `<h5>ПРОФИЛЬ</h5>
+    <label class="dim">Изменить имя</label><div class="btnrow"><input id="set-name" maxlength="32" value="${esc(ME.name)}" style="flex:3 1 160px"><button id="set-save" class="primary">СОХРАНИТЬ</button></div><div id="set-msg" class="dim"></div>
+    <h5>ОБРАТНАЯ СВЯЗЬ</h5><div class="btnrow"><button id="set-review">★ ОТЗЫВ</button><button id="set-idea">💡 ПОЖЕЛАНИЕ ПО УЛУЧШЕНИЮ</button></div>
+    <h5>ПРОЧЕЕ</h5><div class="btnrow"><button id="set-agent">⟲ ПОДКЛЮЧИТЬ НОУТБУК</button><button id="set-snd">♪ ЗВУК: ${sfx.isMuted() ? 'ВЫКЛ' : 'ВКЛ'}</button></div>`);
+  $('#set-save', b).onclick = async () => { try { const r = await post('/api/profile/name', { name: $('#set-name', b).value }); ME.name = r.name; paintUserBtn(); renderMenu(); $('#set-msg', b).innerHTML = '<span class="ok">✔ Имя сохранено</span>'; } catch (e) { $('#set-msg', b).innerHTML = '<span class="bad">' + esc(e.message) + '</span>'; } };
+  $('#set-review', b).onclick = openReview; $('#set-idea', b).onclick = openIdea; $('#set-agent', b).onclick = openAgent;
+  $('#set-snd', b).onclick = e => { sfx.toggle(); e.target.textContent = '♪ ЗВУК: ' + (sfx.isMuted() ? 'ВЫКЛ' : 'ВКЛ'); const bt = $('#btn-sound'); if (bt) bt.textContent = sfx.isMuted() ? '♪ ЗВУК: ВЫКЛ' : '♪ ЗВУК: ВКЛ'; };
+}
+function openReview() {
+  let rating = 5; const b = openModal('ОТЗЫВ О CYBERDECK', `<p class="dim">Поделись впечатлением — отзыв будет опубликован в нашем Telegram-канале отзывов (под твоим именем).</p>
+    <div class="stars" id="rv-stars"></div><textarea id="rv-text" rows="5" maxlength="1000" placeholder="Что понравилось? Что можно улучшить?"></textarea><div class="btnrow"><button id="rv-send" class="primary">ОТПРАВИТЬ ОТЗЫВ</button></div><div id="rv-msg"></div>`);
+  const st = $('#rv-stars', b), paint = () => { st.innerHTML = [1, 2, 3, 4, 5].map(i => `<span data-i="${i}" class="${i <= rating ? 'on' : ''}">★</span>`).join(''); $$('span', st).forEach(s => s.onclick = () => { rating = +s.dataset.i; paint(); }); }; paint();
+  $('#rv-send', b).onclick = async () => { try { await post('/api/feedback', { kind: 'review', text: $('#rv-text', b).value, rating }); b.innerHTML = '<p class="ok" style="font-size:16px">Спасибо за отзыв! ❤ Он опубликован — это очень помогает проекту.</p>'; sfx.granted(); } catch (e) { $('#rv-msg', b).innerHTML = '<span class="bad">' + esc(e.message.includes('String') ? 'Напиши минимум 5 символов' : e.message) + '</span>'; } };
+}
+function openIdea() {
+  const b = openModal('ПОЖЕЛАНИЕ ПО УЛУЧШЕНИЮ', `<p class="dim">Какой функции не хватает терминалу? Идея придёт напрямую разработчику.</p><textarea id="id-text" rows="6" maxlength="1000" placeholder="Опиши идею…"></textarea><div class="btnrow"><button id="id-send" class="primary">ОТПРАВИТЬ ИДЕЮ</button></div><div id="id-msg"></div>`);
+  $('#id-send', b).onclick = async () => { try { await post('/api/feedback', { kind: 'idea', text: $('#id-text', b).value }); b.innerHTML = '<p class="ok" style="font-size:16px">Спасибо за идею! 💡 Мы обязательно её рассмотрим.</p>'; sfx.granted(); } catch (e) { $('#id-msg', b).innerHTML = '<span class="bad">' + esc(e.message.includes('String') ? 'Напиши минимум 5 символов' : e.message) + '</span>'; } };
+}
+let payTimer = null;
+async function openPro() {
+  const b = openModal('★ ТАРИФ PRO', '…'); let info; try { info = await api('/api/pay/info'); } catch (e) { b.textContent = e.message; return; }
+  const feats = ['Верификация доменов и защита от злоупотреблений', 'Глубокий скан 1–10000 портов + баннеры', 'Авто-подбор CVE под найденные версии сервисов', 'Аудит экспозиции веб-сервера (.git, .env, backup, Swagger…)', 'Глубокий аудит почты: DKIM, MTA-STS, DNSSEC, BIMI', 'Радар захвата поддоменов (subdomain takeover)', 'Выгрузка отчётов в TXT', 'Повышенные лимиты на все инструменты'];
+  b.innerHTML = `${info.pro ? `<p class="ok">★ PRO активен ${info.until ? 'до ' + fmtDate(info.until) : '(бессрочно)'}. Можно продлить:</p>` : ''}
+    <table class="proTable">${feats.map(f => `<tr><td>✔ ${esc(f)}</td></tr>`).join('')}</table><p style="color:#ffd54a;font-size:16px">${esc(info.price_text)}</p>
+    <div class="seg"><button id="m-manual" class="active">РУЧНОЙ ПЕРЕВОД</button><button id="m-crypto">VISA · CRYPTOBOT</button></div><div id="pay-pane"></div>`;
+  const pane = $('#pay-pane', b), setTab = t => { $('#m-manual', b).classList.toggle('active', t === 'manual'); $('#m-crypto', b).classList.toggle('active', t === 'crypto'); t === 'manual' ? manual() : crypto(); };
+  const manual = () => {
+    if (!info.manual) { pane.innerHTML = '<p class="warn">Ручная оплата пока не настроена владельцем.</p>'; return; }
+    pane.innerHTML = `<h5>1. ПЕРЕВЕДИ СУММУ ПО РЕКВИЗИТАМ</h5><code style="white-space:pre-wrap">${esc(info.requisites)}</code><p>Сумма: <b>${esc(info.price_text)}</b></p>
+      <h5>2. ЗАГРУЗИ ЧЕК И ОТПРАВЬ ЗАЯВКУ</h5><input type="file" id="rc-file" accept="image/*"><input id="rc-note" maxlength="300" placeholder="комментарий (необязательно)"><div class="btnrow"><button id="rc-send" class="primary">ОТПРАВИТЬ ЗАЯВКУ</button></div><div id="rc-msg"></div>`;
+    $('#rc-send', pane).onclick = async () => {
+      const f = $('#rc-file', pane).files[0], msg = $('#rc-msg', pane); if (!f) { msg.innerHTML = '<span class="bad">Выбери фото или скриншот чека</span>'; return; } if (f.size > 4.5e6) { msg.innerHTML = '<span class="bad">Файл больше 4.5 МБ</span>'; return; }
+      msg.textContent = 'Отправляю…'; const data = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f); });
+      try { await post('/api/pay/manual', { image: data, note: $('#rc-note', pane).value }); pane.innerHTML = '<p class="ok" style="font-size:15px">✔ Заявка отправлена! Как только админ проверит чек, PRO включится автоматически (обычно в течение нескольких часов).</p>'; sfx.granted(); } catch (e) { msg.innerHTML = '<span class="bad">' + esc(e.message) + '</span>'; }
+    };
+  };
+  const crypto = () => {
+    if (!info.crypto) { pane.innerHTML = '<p class="warn">Оплата через CryptoBot пока не настроена владельцем.</p>'; return; }
+    pane.innerHTML = `<p>Автоматическая оплата через <b>@CryptoBot</b>: счёт на <b>${info.usdt} USDT</b>. Картой Visa можно купить USDT прямо в @CryptoBot (раздел «Купить») и сразу оплатить. PRO включится автоматически после оплаты.</p><div class="btnrow"><button id="cr-pay" class="primary">ОПЛАТИТЬ ЧЕРЕЗ CRYPTOBOT</button></div><div id="cr-msg"></div>`;
+    $('#cr-pay', pane).onclick = async () => {
+      const msg = $('#cr-msg', pane); msg.textContent = 'Создаю счёт…';
+      try { const r = await post('/api/pay/crypto/create', {}); msg.innerHTML = `<p>Счёт создан. Если окно не открылось — <a href="${esc(r.url)}" target="_blank" rel="noopener" style="color:var(--cyan)">открыть счёт в CryptoBot</a>.<br><span class="dim">Жду оплату…</span></p>`; window.open(r.url, '_blank', 'noopener');
+        if (payTimer) clearInterval(payTimer); let n = 0;
+        payTimer = setInterval(async () => { try { const s = await api('/api/pay/crypto/status?id=' + r.id); if (s.status === 'approved' || s.pro) { clearInterval(payTimer); payTimer = null; pane.innerHTML = '<p class="ok" style="font-size:16px">✔ Оплата получена — PRO активирован! ★</p>'; await refreshMe(); } else if (s.status === 'expired' || ++n > 225) { clearInterval(payTimer); payTimer = null; msg.innerHTML = '<span class="warn">Счёт истёк. Создай новый.</span>'; } } catch (e) { } }, 4000);
+      } catch (e) { msg.innerHTML = '<span class="bad">' + esc(e.message) + '</span>'; }
+    };
+  };
+  $('#m-manual', b).onclick = () => setTab('manual'); $('#m-crypto', b).onclick = () => setTab('crypto'); setTab(info.manual || !info.crypto ? 'manual' : 'crypto');
 }
 
 /* ---------------------------------------------------------------- start */

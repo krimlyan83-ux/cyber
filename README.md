@@ -27,3 +27,9 @@ Google Cloud → APIs & Services → Credentials → Create OAuth client ID → 
 
 ## Горячие клавиши
 Ctrl+Alt — выбор языка терминала (Enter — тут, Shift+Enter — в новом терминале). Ctrl+S — сохранить файл.
+
+## v3.1: профиль, PRO, Telegram-бот
+Новые переменные Render: `TG_BOT_TOKEN`, `TG_ADMIN_CHAT_ID`, `TG_REVIEWS_CHANNEL`, `PAY_REQUISITES`, `PRO_PRICE_USDT`, `PRO_DAYS`, `CRYPTOBOT_TOKEN`, `CYBERDECK_PRO_SHELL`.
+Данные (пользователи, PRO, заявки) хранятся в `data/` — на бесплатном Render диск стирается при перезапуске: подключи Persistent Disk к `/app/data`
+или выдавай PRO через переменную `CYBERDECK_PRO_EMAILS` (почты через запятую) / команду бота `/grant email дни`.
+Ноутбук: один раз `python agent.py --url ... --token ... --install` — дальше агент стартует сам.

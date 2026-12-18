@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="google" content="notranslate">
 <title>CYBERDECK</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -14,11 +14,15 @@
 <div class="scan"></div>
 
 <div id="login" class="overlay hidden">
+  <canvas id="rain"></canvas>
   <div id="login-box">
     <h1>CYBERDECK</h1>
     <p id="login-sub">ВХОД ОТКРЫТ ДЛЯ ВСЕХ · ТОЛЬКО ЧЕРЕЗ GOOGLE</p>
     <div id="recog" class="hidden"><div class="radar"></div><span>РАСПОЗНАЮ ОПЕРАТОРА…</span></div>
-    <div id="g-btn"></div>
+    <div id="g-wrap">
+      <div class="hk-btn"><svg viewBox="0 0 48 48" width="20" height="20"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.5 5.8c4.4-4.1 7.1-10.1 7.1-17.5z"/><path fill="#FBBC05" d="M10.5 28.7A14.5 14.5 0 0 1 9.5 24c0-1.6.3-3.2.8-4.7l-7.9-6.1A24 24 0 0 0 0 24c0 3.9.9 7.5 2.6 10.8l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.5-5.8c-2.1 1.4-4.9 2.3-8.4 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/></svg><span class="hk-t">&gt; AUTH://GOOGLE<i>_</i></span></div>
+      <div id="g-btn"></div>
+    </div>
     <form id="pw-form" class="hidden">
       <input type="password" id="pw" placeholder="ПАРОЛЬ" autocomplete="current-password">
       <button type="submit">ВОЙТИ</button>
@@ -44,12 +48,7 @@
   </div>
 </div>
 
-<div id="agent-modal" class="overlay hidden">
-  <div class="pick">
-    <div class="pick-h"><b>ПОДКЛЮЧИТЬ НОУТБУК</b><button id="agent-x">✕</button></div>
-    <div id="agent-body"></div>
-  </div>
-</div>
+<div id="modal" class="overlay hidden"><div class="pick"><div class="pick-h"><b id="modal-t"></b><button id="modal-x">✕</button></div><div id="modal-body"></div></div></div>
 
 <div id="app" class="hidden">
   <header>
@@ -60,7 +59,7 @@
     <button id="btn-sound">♪ ЗВУК</button>
     <div id="hdr-up"></div>
     <div id="hdr-clock"></div>
-    <button id="btn-user" title="Выйти"></button>
+    <div id="user-wrap"><button id="btn-user" title="Профиль"></button><div id="user-menu" class="hidden"></div></div>
   </header>
 
   <aside id="left">
@@ -100,6 +99,8 @@
         <button id="term-lang" title="Выбор языка (Ctrl+Alt)">⌨ ЯЗЫКИ · Ctrl+Alt</button>
       </div>
       <div id="term-panes"></div>
+      <div id="mkeys" class="hidden"></div>
+      <div id="welcome" class="hidden"><div class="w-in"><small>CYBERDECK // ОПЕРАТОР АВТОРИЗОВАН</small><h2 id="w-t"></h2><p id="w-s"></p><div class="pbar"><i id="w-bar"></i></div></div></div>
     </section>
 
     <section id="tab-editor" class="tab">
@@ -148,6 +149,12 @@
       <div class="kv" id="client-info"></div>
     </div>
   </aside>
+  <nav id="mnav">
+    <button data-m="terminal" class="active"><b>▮</b>ТЕРМИНАЛ</button>
+    <button data-m="editor"><b>✎</b>КОД</button>
+    <button data-m="cyber"><b>⛨</b>ЛАБ</button>
+    <button data-m="data"><b>◔</b>ДАННЫЕ</button>
+  </nav>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.js"></script>
