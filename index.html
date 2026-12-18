@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="google" content="notranslate">
+<title>CYBERDECK</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.css">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="scan"></div>
+
+<div id="login" class="overlay hidden">
+  <div id="login-box">
+    <h1>CYBERDECK</h1>
+    <p id="login-sub">ВХОД ОТКРЫТ ДЛЯ ВСЕХ · ТОЛЬКО ЧЕРЕЗ GOOGLE</p>
+    <div id="recog" class="hidden"><div class="radar"></div><span>РАСПОЗНАЮ ОПЕРАТОРА…</span></div>
+    <div id="g-btn"></div>
+    <form id="pw-form" class="hidden">
+      <input type="password" id="pw" placeholder="ПАРОЛЬ" autocomplete="current-password">
+      <button type="submit">ВОЙТИ</button>
+    </form>
+    <div id="login-err"></div>
+    <small id="login-hint">Первый вход = автоматическая регистрация. Дальше — вход без почты и пароля.</small>
+  </div>
+</div>
+
+<div id="boot" class="overlay hidden">
+  <div class="boot-in">
+    <div id="boot-logo">CYBER<b>DECK</b></div>
+    <pre id="boot-log"></pre>
+    <div class="pbar"><i id="boot-bar"></i></div>
+  </div>
+</div>
+
+<div id="lang-pick" class="overlay hidden">
+  <div class="pick">
+    <div class="pick-h"><b>ЯЗЫК ТЕРМИНАЛА</b><span>↑↓ выбор · Enter — в этом терминале · Shift+Enter — в новом · Esc — закрыть</span></div>
+    <input id="pick-q" placeholder="поиск: python, rust, go, bash…" autocomplete="off">
+    <ul id="pick-list"></ul>
+  </div>
+</div>
+
+<div id="agent-modal" class="overlay hidden">
+  <div class="pick">
+    <div class="pick-h"><b>ПОДКЛЮЧИТЬ НОУТБУК</b><button id="agent-x">✕</button></div>
+    <div id="agent-body"></div>
+  </div>
+</div>
+
+<div id="app" class="hidden">
+  <header>
+    <div class="brand">CYBER<b>DECK</b></div>
+    <div id="hdr-badge" class="badge">…</div>
+    <button id="btn-agent" title="Показывать метрики твоего ноутбука, даже если сайт в облаке">⟲ НОУТБУК</button>
+    <div class="spacer"></div>
+    <button id="btn-sound">♪ ЗВУК</button>
+    <div id="hdr-up"></div>
+    <div id="hdr-clock"></div>
+    <button id="btn-user" title="Выйти"></button>
+  </header>
+
+  <aside id="left">
+    <div class="panel">
+      <h3>CPU <span id="cpu-total">0%</span></h3>
+      <canvas id="cpu-spark" class="spark"></canvas>
+      <div id="cores"></div>
+      <div class="kv" id="cpu-extra"></div>
+    </div>
+    <div class="panel">
+      <h3>ПАМЯТЬ И ДИСК</h3>
+      <div class="meter"><span>RAM</span><div class="bar"><i id="bar-mem"></i></div><em id="txt-mem"></em></div>
+      <div class="meter"><span>SWAP</span><div class="bar"><i id="bar-swap"></i></div><em id="txt-swap"></em></div>
+      <div class="meter"><span>ДИСК</span><div class="bar"><i id="bar-disk"></i></div><em id="txt-disk"></em></div>
+    </div>
+    <div class="panel">
+      <h3>СЕТЬ</h3>
+      <canvas id="net-spark" class="spark sm"></canvas>
+      <div class="kv" id="net-kv"></div>
+    </div>
+    <div class="panel grow">
+      <h3>ПРОЦЕССЫ</h3>
+      <table id="procs"></table>
+    </div>
+  </aside>
+
+  <main>
+    <nav class="tabs" id="main-tabs">
+      <button data-tab="terminal" class="active">ТЕРМИНАЛ</button>
+      <button data-tab="editor">РЕДАКТОР · КОД</button>
+      <button data-tab="cyber">КИБЕР-ЛАБОРАТОРИЯ</button>
+    </nav>
+
+    <section id="tab-terminal" class="tab active">
+      <div class="subtabs" id="term-tabs">
+        <button id="term-new" title="Новый терминал">+</button>
+        <button id="term-lang" title="Выбор языка (Ctrl+Alt)">⌨ ЯЗЫКИ · Ctrl+Alt</button>
+      </div>
+      <div id="term-panes"></div>
+    </section>
+
+    <section id="tab-editor" class="tab">
+      <div class="ed-side">
+        <div class="ed-tools">
+          <button id="ed-newfile">+ файл</button>
+          <button id="ed-newdir">+ папка</button>
+          <button id="ed-del">удалить</button>
+          <button id="ed-refresh">↻</button>
+        </div>
+        <ul id="tree" class="tree"></ul>
+      </div>
+      <div class="ed-main">
+        <div class="ed-bar">
+          <div id="file-tabs"></div>
+          <div class="spacer"></div>
+          <button id="ed-save">СОХРАНИТЬ (Ctrl+S)</button>
+          <button id="ed-run" class="primary">▶ ЗАПУСТИТЬ</button>
+        </div>
+        <div id="monaco"></div>
+        <div class="out-head"><span>ВЫВОД</span><button id="out-clear">очистить</button></div>
+        <pre id="out"></pre>
+      </div>
+    </section>
+
+    <section id="tab-cyber" class="tab"><div class="cards" id="cyber-root"></div></section>
+  </main>
+
+  <aside id="right">
+    <div class="panel">
+      <h3>ГЛОБУС <button id="btn-locate" title="Показать моё местоположение">⌖ Я ЗДЕСЬ</button></h3>
+      <canvas id="globe"></canvas>
+      <form id="ip-form">
+        <input id="ip-in" placeholder="IP-адрес или домен: 8.8.8.8" autocomplete="off" spellcheck="false">
+        <button type="submit">НАЙТИ</button>
+      </form>
+      <div class="kv" id="ip-out"></div>
+      <div class="kv" id="geo-info"></div>
+    </div>
+    <div class="panel">
+      <h3>ИСТОЧНИК ДАННЫХ</h3>
+      <div class="kv" id="host-info"></div>
+    </div>
+    <div class="panel">
+      <h3>БРАУЗЕР</h3>
+      <div class="kv" id="client-info"></div>
+    </div>
+  </aside>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit@0.8.0/lib/xterm-addon-fit.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs/loader.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

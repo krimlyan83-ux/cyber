@@ -5,7 +5,13 @@ services:
     plan: free
     healthCheckPath: /healthz
     envVars:
-      - key: CYBERDECK_PASSWORD
+      - key: GOOGLE_CLIENT_ID          # из Google Cloud Console (см. README)
+        sync: false
+      - key: CYBERDECK_ADMIN_EMAILS    # твоя почта Google (можно несколько через запятую) — только админ получает терминал и сканеры
+        sync: false
+      - key: CYBERDECK_SECRET          # подпись сессий; генерируется один раз
         generateValue: true
-      - key: CYBERDECK_SECRET
-        generateValue: true
+      - key: CYBERDECK_PUBLIC_SHELL    # 0 = терминал только у админа (безопасно), 1 = терминал и у всех остальных (ограниченный)
+        value: "0"
+      - key: FULL_LANGS                # 1 = установить ВСЕ языки (сборка дольше)
+        value: "0"

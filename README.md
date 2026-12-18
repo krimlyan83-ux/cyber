@@ -1,33 +1,29 @@
-# CYBERDECK
+# CYBERDECK 2.0
 
-Веб-«супер-терминал» в стиле eDEX-UI + VS Code:
+Терминал (PTY, 50 языков) + редактор + живая телеметрия + глобус с поиском по IP + кибер-лаборатория. Вход — только через Google.
 
-- настоящий терминал (PTY), несколько вкладок
-- редактор Monaco (движок VS Code) + дерево файлов, создание файлов и папок, запуск `.py`
-- живая телеметрия: CPU по ядрам, RAM, диск, сеть, процессы
-- 3D-глобус (three.js) с твоим местоположением (геолокация браузера, запасной вариант — по IP)
-- кибер-инструменты: DNS, проверка портов (только свои хосты), сокеты машины, хеши, кодировки, оценка пароля
-
-## Запуск на своём компьютере (так он видит именно твой ноутбук)
-
-```bash
-python -m venv .venv
-.venv/bin/pip install -r requirements.txt      # Windows: .venv\Scripts\pip install -r requirements.txt
-CYBERDECK_PASSWORD=мойпароль .venv/bin/python main.py
-# Windows (PowerShell):  $env:CYBERDECK_PASSWORD="мойпароль"; .venv\Scripts\python main.py
+## Локально (ноутбук — видны реальные данные именно этого ПК)
 ```
+pip install -r requirements.txt
+python main.py            # http://127.0.0.1:8000  (без GOOGLE_CLIENT_ID вход по временному паролю из консоли)
+```
+Для Google-входа локально: `GOOGLE_CLIENT_ID=... python main.py`
 
-Открыть http://127.0.0.1:8000. По умолчанию слушает только localhost.
-Корень файлов: `CYBERDECK_ROOT` (по умолчанию `./workspace`).
+## Render (облако) — переменные Environment
+| Переменная | Значение |
+|---|---|
+| `GOOGLE_CLIENT_ID` | Client ID из Google Cloud (тип «Web application») |
+| `CYBERDECK_ADMIN_EMAILS` | твоя Gmail (через запятую — несколько) |
+| `CYBERDECK_SECRET` | любая длинная случайная строка (в render.yaml создаётся сама) |
+| `CYBERDECK_PUBLIC_SHELL` | `0` — терминал только у админа; `1` — у всех (с лимитами) |
+| `FULL_LANGS` | `1` — поставить все 50 языков (долгая сборка) |
 
-## Render
+Google Cloud → APIs & Services → Credentials → Create OAuth client ID → Web application →
+**Authorized JavaScript origins**: `https://ТВОЙ-САЙТ.onrender.com` (и `http://localhost:8000` для локального теста). Redirect URI не нужен.
 
-Сервис собирается из `Dockerfile`, пароль берётся из переменной `CYBERDECK_PASSWORD`.
-На Render телеметрия показывает облачный сервер, а не твой ноутбук; на бесплатном плане
-файлы стираются при перезапуске, а сервис засыпает без трафика.
+## Данные ноутбука при облачном запуске
+Облако физически не видит твой ноутбук. Нажми в шапке «⟲ НОУТБУК» — там готовая команда:
+`python agent.py --url https://САЙТ --token ТОКЕН` (нужен `pip install psutil`, файлы agent.py + statscol.py). Метрики пойдут в реальном времени.
 
-## Безопасность
-
-Это удалённая командная строка, поэтому вход закрыт паролем, есть лимит попыток, cookie
-`HttpOnly` + `SameSite=Strict`, проверка Origin у WebSocket. Не публикуйте пароль и не
-оставляйте сервис без него.
+## Горячие клавиши
+Ctrl+Alt — выбор языка терминала (Enter — тут, Shift+Enter — в новом терминале). Ctrl+S — сохранить файл.
