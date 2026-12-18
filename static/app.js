@@ -112,9 +112,10 @@ async function enter(first) {
   await boot(first);
   $('#app').classList.remove('hidden'); $('#app').classList.add('enter'); sfx.whoosh();
   [0, 1, 2, 3, 4].forEach(i => setTimeout(() => sfx.pop(i), 250 + i * 170));
-  initChrome(); applyLayout(); connectStats(); initGlobe(); initCyber(); initEditorUi(); loadSysinfo(); locate(); startLoop();
+  initChrome(); applyLayout(); startPressure(); connectStats(); initGlobe(); initCyber(); initEditorUi(); loadSysinfo(); if (onboarded()) locate(); startLoop();
   setInterval(refreshMe, 60000); document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshMe(); });
   await welcome(() => { if (ME.shell) newTerm(); else $('#term-panes').innerHTML = '<div class="note">Терминал и запуск кода отключены владельцем сервера для публичных аккаунтов.<br>Редактор файлов и «Кибер-лаборатория» работают. Тариф PRO открывает углублённый аудит.</div>'; updateMkeys(); });
+  if (!onboarded()) openOnboarding();
 }
 
 /* ---------------------------------------------------------------- chrome */
@@ -135,17 +136,75 @@ function switchTab(name) {
   if (name === 'editor') initEditor();
   updateMkeys();
 }
+function installBlock(t) {
+  const ua = navigator.userAgent, mobile = /Android|iPhone|iPad|iPod/i.test(ua), win = /Windows/i.test(ua), o = location.origin;
+  if (mobile) return '<p class="ok">📱 Телефон / планшет: данные устройства читаются прямо из браузера (батарея, сеть, нагрузка CPU, память, хранилище, экран) — ничего устанавливать не нужно.</p>';
+  const ps = `powershell -NoProfile -ExecutionPolicy Bypass -Command "iex (iwr -UseBasicParsing '${o}/agent/install.ps1?token=${t.token}').Content"`, sh = `curl -fsSL '${o}/agent/install.sh?token=${t.token}' | sh`;
+  return `<p>Для <b>полных</b> данных (нагрузка по каждому ядру, RAM, диск, процессы) нужен крошечный помощник. <b>Python и psutil не нужны</b> — используются встроенные средства ОС. Ставится один раз и дальше сам запускается при входе в систему — привязывать заново не придётся.</p>
+  ${win ? `<div class="btnrow"><button class="primary" id="dl-win">⬇ СКАЧАТЬ И ПОДКЛЮЧИТЬ (Windows)</button></div><p class="dim">Открой скачанный файл двойным кликом — всё подключится само. Или вставь в PowerShell:</p><code>${esc(ps)}</code>` : `<p>Вставь в терминал (Linux / macOS):</p><code>${esc(sh)}</code>`}`;
+}
+function bindInstall(root) { const d = $('#dl-win', root); if (d) d.onclick = () => { location.href = '/api/agent/installer?os=win'; }; }
 async function openAgent() {
-  const b = openModal('ПОДКЛЮЧИТЬ НОУТБУК', '…');
-  if (!ME.cloud) { b.innerHTML = '<p class="ok">CYBERDECK запущен локально — ты уже видишь метрики этого компьютера. Агент нужен только для облачной версии.</p>'; return; }
+  const b = openModal('ПОДКЛЮЧЕНИЕ УСТРОЙСТВА', '…');
+  if (!ME.cloud) { b.innerHTML = '<p class="ok">CYBERDECK запущен прямо на этом компьютере — ты уже видишь его реальные метрики. Ничего подключать не нужно.</p>'; return; }
   try {
     const t = await api('/api/agent/token');
-    b.innerHTML = `<p>Сайт в облаке видит <b>облачный сервер</b>, а не твой ноутбук. Подключи ноутбук <b>один раз</b> — дальше всё запоминается и работает само.</p>
-    <h5>ОДИН РАЗ</h5><p>1) <code>pip install psutil</code>2) Скачай папку проекта (agent.py + statscol.py) и запусти на ноутбуке:</p>
-    <code>python agent.py --url ${esc(location.origin)} --token ${esc(t.token)} --install</code>
-    <p class="dim"><b>--install</b> добавляет автозапуск: после перезагрузки агент стартует сам, повторно вводить ничего не нужно.</p>
-    <p class="${t.online ? 'ok' : t.linked ? 'warn' : 'dim'}">${t.online ? 'Агент сейчас онлайн ✔' : t.linked ? 'Ноутбук привязан, но сейчас не в сети (последний раз: ' + new Date(t.last * 1000).toLocaleString('ru-RU') + ')' : 'Агент пока не подключён'}</p><p class="dim">Токен личный — не показывай его другим.</p>`;
+    b.innerHTML = `<p class="${t.online ? 'ok' : t.linked ? 'warn' : 'dim'}">${t.online ? '✔ Устройство подключено и передаёт данные' : t.linked ? 'Устройство привязано, но сейчас не в сети (последний раз: ' + new Date(t.last * 1000).toLocaleString('ru-RU') + ')' : 'Сейчас показаны данные браузера (без установки). Для полных данных подключи помощника:'}</p>${installBlock(t)}<p class="dim">Токен личный — не показывай его другим.</p>`; bindInstall(b);
   } catch (e) { b.textContent = e.message; }
+}
+
+/* ---------------------------------------------------------------- режим устройства: данные из самого браузера, без установки */
+const pressure = { supported: false, state: null, est: 0 }; let devUA = {}, devGpu = '', devStore = null, lastWs = null;
+function startPressure() {
+  if (pressure.supported) return true;
+  try { if (!('PressureObserver' in window)) return false;
+    const po = new PressureObserver(rs => { pressure.state = rs[rs.length - 1].state; });
+    po.observe('cpu', { sampleInterval: 1000 }).catch(() => { pressure.supported = false; }); pressure.supported = true; return true; } catch (e) { return false; }
+}
+try { const cv = document.createElement('canvas'), gl = cv.getContext('webgl'), x = gl && gl.getExtension('WEBGL_debug_renderer_info'); if (x) devGpu = gl.getParameter(x.UNMASKED_RENDERER_WEBGL); } catch (e) { }
+if (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) navigator.userAgentData.getHighEntropyValues(['platform', 'platformVersion', 'architecture', 'bitness', 'model']).then(v => { devUA = v; }).catch(() => { });
+const refreshStore = () => { if (navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then(e => { devStore = e; }).catch(() => { }); }; refreshStore(); setInterval(refreshStore, 15000);
+const wsMode = () => !!lastWs && (lastWs.source === 'laptop' || !lastWs.cloud);
+function deviceStats() {
+  const n = navigator.hardwareConcurrency || 4, c = navigator.connection || {}, pm = performance.memory, MAP = { nominal: 12, fair: 42, serious: 74, critical: 95 };
+  const target = pressure.supported && pressure.state ? MAP[pressure.state] : 0; pressure.est += (target - pressure.est) * 0.35;
+  const heapU = pm ? pm.usedJSHeapSize : 0, heapL = pm ? pm.jsHeapSizeLimit : 0, devMem = (navigator.deviceMemory || 0) * 2 ** 30;
+  const os = devUA.platform ? `${devUA.platform} ${devUA.platformVersion || ''}`.trim() : (navigator.platform || '—');
+  return { ts: Date.now() / 1000, cpu: Array(n).fill(+pressure.est.toFixed(1)), cpu_total: +pressure.est.toFixed(1), freq: null,
+    mem: { percent: heapL ? +(heapU / heapL * 100).toFixed(1) : 0, used: heapU, total: heapL || devMem }, swap: { percent: 0, used: 0, total: 0 },
+    disk: devStore && devStore.quota ? { percent: +(devStore.usage / devStore.quota * 100).toFixed(2), used: devStore.usage, total: devStore.quota } : null,
+    net: { up: 0, down: (c.downlink || 0) * 125000 }, load: null, temp: null, battery: battery ? { percent: Math.round(battery.level * 100), plugged: battery.charging } : null,
+    procs: [], uptime: Math.floor(performance.now() / 1000), nproc: null, source: 'browser', cloud: true, agent_linked: !!(lastWs && lastWs.agent_linked),
+    cpu_note: pressure.supported ? 'оценка по Compute Pressure (без разбивки по ядрам)' : 'браузер не отдаёт нагрузку CPU (нужен Chrome/Edge или помощник)',
+    info: { hostname: navigator.platform || 'устройство', os, cpu_model: null, cores_logical: n, ram_total: devMem, ip: null, python: '—' },
+    extra: [['GPU', devGpu || '—'], devUA.architecture && ['архитектура', devUA.architecture + (devUA.bitness ? '-' + devUA.bitness : '')], devUA.model && ['модель', devUA.model], c.effectiveType && ['сеть', c.effectiveType + (c.rtt ? ' · RTT ' + c.rtt + ' мс' : '')], ['язык', navigator.language], ['часовой пояс', Intl.DateTimeFormat().resolvedOptions().timeZone]] };
+}
+setInterval(() => { if (started && !wsMode()) renderStats(deviceStats()); }, 1000);
+
+/* ---------------------------------------------------------------- первичная настройка: разрешения */
+const onboarded = () => { try { return localStorage.getItem('cd_onboard') === '1'; } catch (e) { return false; } };
+const ask = f => Promise.race([f(), sleep(20000).then(() => 'skip')]).catch(() => 'deny');
+const PERMS = [
+  { id: 'geo', t: 'Геолокация', d: 'метка «Я здесь» на глобусе и определение региона', run: () => new Promise(res => navigator.geolocation ? navigator.geolocation.getCurrentPosition(() => res('ok'), () => res('deny'), { timeout: 15000 }) : res('na')) },
+  { id: 'notif', t: 'Уведомления', d: 'сообщение, когда админ одобрит PRO', run: async () => 'Notification' in window ? ((await Notification.requestPermission()) === 'granted' ? 'ok' : 'deny') : 'na' },
+  { id: 'store', t: 'Постоянное хранилище', d: 'чтобы браузер не стирал настройки и привязку устройства', run: async () => navigator.storage && navigator.storage.persist ? ((await navigator.storage.persist()) ? 'ok' : 'deny') : 'na' },
+  { id: 'cpu', t: 'Датчик нагрузки CPU', d: 'Compute Pressure API: реальная загрузка процессора без установки', run: async () => startPressure() ? 'ok' : 'na' },
+  { id: 'sys', t: 'Батарея, память, сеть, экран, GPU', d: 'доступны без запроса — подключаются автоматически', run: async () => 'ok' },
+];
+function openOnboarding() {
+  const b = openModal('ПОДКЛЮЧЕНИЕ УСТРОЙСТВА', `<p>CYBERDECK просит доступ только к тому, что нужно для работы. Нажми одну кнопку — разрешения запросятся по очереди, и устройство подключится сразу.</p>
+    ${PERMS.map(p => `<div class="perm"><span class="st" id="ps-${p.id}">○</span><b>${esc(p.t)}</b><small>${esc(p.d)}</small></div>`).join('')}
+    <div class="btnrow"><button class="primary" id="ob-go">✔ РАЗРЕШИТЬ ВСЁ И ПОДКЛЮЧИТЬ</button><button id="ob-later">ПОЗЖЕ</button></div><div id="ob-extra"></div>`);
+  const mark = () => { try { localStorage.setItem('cd_onboard', '1'); } catch (e) { } };
+  $('#ob-later', b).onclick = () => { mark(); closeModal(); };
+  $('#ob-go', b).onclick = async () => {
+    $('#ob-go', b).disabled = true; sfx.pop(1);
+    for (const p of PERMS) { const r = await ask(p.run), el = $('#ps-' + p.id, b); if (!el) return; el.textContent = r === 'ok' ? '✔' : r === 'na' ? '–' : '✘'; el.className = 'st ' + (r === 'ok' ? 'ok' : r === 'deny' ? 'deny' : ''); sfx.pop(2); }
+    mark(); locate(); sfx.granted(); toast('Устройство подключено ✔');
+    let t = null; try { t = await api('/api/agent/token'); } catch (e) { }
+    $('#ob-extra', b).innerHTML = `<h5>ПОЛНЫЕ ДАННЫЕ (ПО ЖЕЛАНИЮ)</h5>` + (t && ME.cloud ? installBlock(t) : '<p class="ok">Приложение запущено локально — полные данные уже подключены.</p>'); bindInstall(b);
+    $('#ob-go', b).textContent = 'ГОТОВО'; $('#ob-go', b).disabled = false; $('#ob-go', b).onclick = closeModal; $('#ob-later', b).remove();
+  };
 }
 
 /* ---------------------------------------------------------------- terminals + выбор языка (Ctrl+Alt) */
@@ -268,25 +327,25 @@ function renderStats(s) {
   if (s.source !== lastSrc || !anchor || s.ts - anchor.ts0 > 1e5 || s.ts < anchor.last) { anchor = { t0: nowp, ts0: s.ts, last: s.ts }; charts.cpu.pts = []; charts.net.pts = []; lastSrc = s.source; }
   anchor.last = s.ts; const t = anchor.t0 + (s.ts - anchor.ts0) * 1000;
   pushPt(charts.cpu, t, s.cpu_total); pushPt(charts.net, t, s.net.up + s.net.down);
-  const i = s.info || {}, laptop = s.source === 'laptop';
-  const hb = $('#hdr-badge'); hb.className = 'badge ' + (laptop || !s.cloud ? 'ok' : 'warn');
-  hb.textContent = laptop ? 'ДАННЫЕ: ТВОЙ НОУТБУК (АГЕНТ)' : s.cloud ? (s.agent_linked ? 'НОУТБУК НЕ В СЕТИ — ПОКАЗАН СЕРВЕР (запусти agent.py)' : 'ДАННЫЕ: ОБЛАЧНЫЙ СЕРВЕР, НЕ НОУТБУК') : 'ДАННЫЕ: ЭТОТ КОМПЬЮТЕР (ЛОКАЛЬНО)';
+  const i = s.info || {}, laptop = s.source === 'laptop', dev = s.source === 'browser';
+  const hb = $('#hdr-badge'); hb.className = 'badge ' + (laptop || dev || !s.cloud ? 'ok' : 'warn');
+  hb.textContent = laptop ? 'ДАННЫЕ: ТВОЙ НОУТБУК (ПОМОЩНИК)' : dev ? (s.agent_linked ? 'НОУТБУК НЕ В СЕТИ — ДАННЫЕ БРАУЗЕРА' : 'ДАННЫЕ: ЭТО УСТРОЙСТВО (БРАУЗЕР)') : s.cloud ? 'ДАННЫЕ: ОБЛАЧНЫЙ СЕРВЕР' : 'ДАННЫЕ: ЭТОТ КОМПЬЮТЕР (ЛОКАЛЬНО)';
   $('#cpu-total').textContent = s.cpu_total.toFixed(0) + '%';
   const cores = $('#cores'); if (cores.children.length !== s.cpu.length) cores.innerHTML = s.cpu.map(() => '<div><i></i></div>').join('');
   s.cpu.forEach((v, k) => { cores.children[k].firstChild.style.height = v + '%'; cores.children[k].title = 'ядро ' + k + ': ' + v + '%'; });
-  kv($('#cpu-extra'), [i.cpu_model && ['модель', i.cpu_model], s.freq && ['частота', s.freq + ' МГц'], ['ядра', `${i.cores_physical || '?'} физ / ${i.cores_logical || s.cpu.length} лог`],
+  kv($('#cpu-extra'), [i.cpu_model && ['модель', i.cpu_model], s.freq && ['частота', s.freq + ' МГц'], ['ядра', `${i.cores_physical ? i.cores_physical + ' физ / ' : ''}${i.cores_logical || s.cpu.length} лог`], s.cpu_note && ['режим', s.cpu_note],
     s.load && ['load avg', s.load.join(' / ')], ['температура', s.temp != null ? s.temp + ' °C' : 'н/д (ОС не отдаёт)'], s.battery && ['батарея', s.battery.percent + '%' + (s.battery.plugged ? ' (зарядка)' : '')], s.nproc && ['процессов', s.nproc]]);
-  setBar('mem', s.mem.percent); $('#txt-mem').textContent = `${fmtB(s.mem.used)} / ${fmtB(s.mem.total)} · ${s.mem.percent}%`;
+  setBar('mem', s.mem.percent); $('#txt-mem').textContent = `${fmtB(s.mem.used)} / ${fmtB(s.mem.total)} · ${s.mem.percent}%` + (dev ? ' (куча браузера)' : '');
   setBar('swap', s.swap.percent); $('#txt-swap').textContent = s.swap.total ? `${fmtB(s.swap.used)} / ${fmtB(s.swap.total)}` : 'нет';
-  if (s.disk) { setBar('disk', s.disk.percent); $('#txt-disk').textContent = `${fmtB(s.disk.used)} / ${fmtB(s.disk.total)} · ${s.disk.percent}%`; }
-  kv($('#net-kv'), [['↑ отдача', fmtB(s.net.up) + '/с'], ['↓ приём', fmtB(s.net.down) + '/с']]);
-  $('#procs').innerHTML = '<tr><th>PID</th><th>ИМЯ</th><th>CPU</th><th>MEM</th></tr>' + s.procs.map(p => `<tr><td>${p.pid}</td><td>${esc(p.name)}</td><td>${p.cpu}</td><td>${p.mem}</td></tr>`).join('');
+  if (s.disk) { setBar('disk', s.disk.percent); $('#txt-disk').textContent = `${fmtB(s.disk.used)} / ${fmtB(s.disk.total)} · ${s.disk.percent}%` + (dev ? ' (хранилище браузера)' : ''); }
+  kv($('#net-kv'), dev ? [['↓ канал (оценка)', fmtB(s.net.down) + '/с']] : [['↑ отдача', fmtB(s.net.up) + '/с'], ['↓ приём', fmtB(s.net.down) + '/с']]);
+  $('#procs').innerHTML = '<tr><th>PID</th><th>ИМЯ</th><th>CPU</th><th>MEM</th></tr>' + (dev ? '<tr><td colspan="4" class="dim">процессы недоступны браузеру — нужен помощник</td></tr>' : s.procs.map(p => `<tr><td>${p.pid}</td><td>${esc(p.name)}</td><td>${p.cpu}</td><td>${p.mem}</td></tr>`).join(''));
   $('#hdr-up').textContent = 'UPTIME ' + fmtUp(s.uptime);
-  kv($('#host-info'), [['источник', laptop ? 'ноутбук (агент)' : s.cloud ? 'облачный сервер' : 'локальный ПК'], ['хост', i.hostname], ['ОС', i.os], ['Python', i.python], ['RAM', fmtB(i.ram_total)], ['IP', i.ip || '—']]);
+  kv($('#host-info'), [['источник', laptop ? 'ноутбук (помощник)' : dev ? 'устройство (браузер)' : s.cloud ? 'облачный сервер' : 'локальный ПК'], ['хост', i.hostname], ['ОС', i.os], ['Python', i.python], ['RAM', fmtB(i.ram_total)], ['IP', i.ip || '—'], ...(s.extra || [])]);
 }
 function connectStats() {
   const ws = new WebSocket(`${wsProto}//${location.host}/ws/stats`);
-  ws.onmessage = e => renderStats(JSON.parse(e.data));
+  ws.onmessage = e => { const s = JSON.parse(e.data); lastWs = s; if (wsMode()) renderStats(s); };
   ws.onclose = () => setTimeout(connectStats, 3000);
 }
 async function loadSysinfo() { /* данные хоста приходят вместе со статистикой */ }
@@ -627,8 +686,7 @@ function openModal(title, html) { $('#modal-t').textContent = title; const b = $
 function closeModal() { $('#modal').classList.add('hidden'); $('#modal-body').innerHTML = ''; if (payTimer) { clearInterval(payTimer); payTimer = null; } }
 document.addEventListener('DOMContentLoaded', () => {
   $('#modal-x').onclick = closeModal; $('#modal').addEventListener('pointerdown', e => { if (e.target.id === 'modal') closeModal(); });
-  window.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('#modal').classList.contains('hidden')) closeModal(); $('#user-menu').classList.add('hidden'); } });
-  document.addEventListener('pointerdown', e => { if (!e.target.closest('#user-wrap')) $('#user-menu').classList.add('hidden'); });
+  window.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('#modal').classList.contains('hidden')) closeModal(); toggleMenu(false); } });
 });
 const fmtDate = ts => new Date(ts * 1000).toLocaleDateString('ru-RU');
 function paintUserBtn() { $('#btn-user').innerHTML = (ME.picture ? `<img src="${esc(ME.picture)}" referrerpolicy="no-referrer" alt="">` : '') + `<span>${esc(ME.name)}</span>`; }
@@ -638,21 +696,24 @@ function renderMenu() {
     <button class="um-item" data-a="settings">⚙ Настройки <span>›</span></button>
     <button class="um-item pro" data-a="pro">★ ${ME.pro ? 'Тариф PRO' + (ME.pro_until ? ' · до ' + fmtDate(ME.pro_until) : '') : 'Перейти на тариф PRO'}</button>
     <button class="um-item bad" data-a="logout">⎋ Выйти</button>`;
-  $$('.um-item', m).forEach(b => b.onclick = () => { m.classList.add('hidden'); ({ settings: openSettings, pro: openPro, logout }[b.dataset.a])(); });
+  $$('.um-item', m).forEach(b => b.onclick = () => { toggleMenu(false); ({ settings: openSettings, pro: openPro, logout }[b.dataset.a])(); });
 }
-function initUserUi() { paintUserBtn(); renderMenu(); $('#btn-user').onclick = () => { renderMenu(); $('#user-menu').classList.toggle('hidden'); }; }
+function placeMenu() { const m = $('#user-menu'); if (document.body.classList.contains('m')) { m.style.left = m.style.top = ''; return; } const r = $('#btn-user').getBoundingClientRect(); m.style.top = Math.round(r.bottom + 6) + 'px'; m.style.left = Math.round(Math.max(8, Math.min(innerWidth - 280, r.right - 272))) + 'px'; }
+function toggleMenu(force) { const m = $('#user-menu'), bk = $('#um-back'); const open = force === undefined ? m.classList.contains('hidden') : force;
+  if (open) { renderMenu(); m.classList.remove('hidden'); bk.classList.remove('hidden'); placeMenu(); } else { m.classList.add('hidden'); bk.classList.add('hidden'); } }
+function initUserUi() { paintUserBtn(); $('#btn-user').onclick = e => { e.stopPropagation(); toggleMenu(); }; $('#um-back').addEventListener('pointerdown', () => toggleMenu(false)); window.addEventListener('resize', () => { if (!$('#user-menu').classList.contains('hidden')) placeMenu(); }); }
 async function logout() { if (!confirm('Выйти из аккаунта?')) return; try { await post('/api/logout', {}); } catch (e) { } try { localStorage.removeItem('cd_seen'); google.accounts.id.disableAutoSelect(); } catch (e) { } location.reload(); }
 async function refreshMe() {
   try { const was = ME.pro; const n = await api('/api/me'); Object.assign(ME, n); paintUserBtn(); renderMenu();
-    if (n.pro && !was) { toast('★ Тариф PRO активирован!', 'pro'); sfx.granted(); const r = $('#cyber-root'); r.innerHTML = ''; initCyber(); } } catch (e) { }
+    if (n.pro && !was) { toast('★ Тариф PRO активирован!', 'pro'); try { if (Notification.permission === 'granted') new Notification('CYBERDECK', { body: 'Тариф PRO активирован ★' }); } catch (e) { } sfx.granted(); const r = $('#cyber-root'); r.innerHTML = ''; initCyber(); } } catch (e) { }
 }
 function openSettings() {
   const b = openModal('НАСТРОЙКИ', `<h5>ПРОФИЛЬ</h5>
     <label class="dim">Изменить имя</label><div class="btnrow"><input id="set-name" maxlength="32" value="${esc(ME.name)}" style="flex:3 1 160px"><button id="set-save" class="primary">СОХРАНИТЬ</button></div><div id="set-msg" class="dim"></div>
     <h5>ОБРАТНАЯ СВЯЗЬ</h5><div class="btnrow"><button id="set-review">★ ОТЗЫВ</button><button id="set-idea">💡 ПОЖЕЛАНИЕ ПО УЛУЧШЕНИЮ</button></div>
-    <h5>ПРОЧЕЕ</h5><div class="btnrow"><button id="set-agent">⟲ ПОДКЛЮЧИТЬ НОУТБУК</button><button id="set-snd">♪ ЗВУК: ${sfx.isMuted() ? 'ВЫКЛ' : 'ВКЛ'}</button></div>`);
+    <h5>ПРОЧЕЕ</h5><div class="btnrow"><button id="set-agent">⟲ ПОДКЛЮЧИТЬ УСТРОЙСТВО</button><button id="set-perm">🔐 РАЗРЕШЕНИЯ</button><button id="set-snd">♪ ЗВУК: ${sfx.isMuted() ? 'ВЫКЛ' : 'ВКЛ'}</button></div>`);
   $('#set-save', b).onclick = async () => { try { const r = await post('/api/profile/name', { name: $('#set-name', b).value }); ME.name = r.name; paintUserBtn(); renderMenu(); $('#set-msg', b).innerHTML = '<span class="ok">✔ Имя сохранено</span>'; } catch (e) { $('#set-msg', b).innerHTML = '<span class="bad">' + esc(e.message) + '</span>'; } };
-  $('#set-review', b).onclick = openReview; $('#set-idea', b).onclick = openIdea; $('#set-agent', b).onclick = openAgent;
+  $('#set-review', b).onclick = openReview; $('#set-idea', b).onclick = openIdea; $('#set-agent', b).onclick = openAgent; $('#set-perm', b).onclick = openOnboarding;
   $('#set-snd', b).onclick = e => { sfx.toggle(); e.target.textContent = '♪ ЗВУК: ' + (sfx.isMuted() ? 'ВЫКЛ' : 'ВКЛ'); const bt = $('#btn-sound'); if (bt) bt.textContent = sfx.isMuted() ? '♪ ЗВУК: ВЫКЛ' : '♪ ЗВУК: ВКЛ'; };
 }
 function openReview() {

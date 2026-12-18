@@ -8,9 +8,6 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.css">
-<meta name="theme-color" content="#703BD6">
-<link rel="manifest" href="/manifest.json">
-<link rel="apple-touch-icon" href="/static/icon-192.png">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -57,12 +54,12 @@
   <header>
     <div class="brand">CYBER<b>DECK</b></div>
     <div id="hdr-badge" class="badge">…</div>
-    <button id="btn-agent" title="Показывать метрики твоего ноутбука, даже если сайт в облаке">⟲ НОУТБУК</button>
+    <button id="btn-agent" title="Подключить это устройство: полные данные CPU/RAM/диска">⟲ УСТРОЙСТВО</button>
     <div class="spacer"></div>
     <button id="btn-sound">♪ ЗВУК</button>
     <div id="hdr-up"></div>
     <div id="hdr-clock"></div>
-    <div id="user-wrap"><button id="btn-user" title="Профиль"></button><div id="user-menu" class="hidden"></div></div>
+    <div id="user-wrap"><button id="btn-user" title="Профиль"></button></div>
   </header>
 
   <aside id="left">
@@ -160,18 +157,13 @@
   </nav>
 </div>
 
+<div id="um-back" class="hidden"></div>
+<div id="user-menu" class="hidden"></div>
+
 <script src="https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit@0.8.0/lib/xterm-addon-fit.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs/loader.js"></script>
 <script src="/static/app.js"></script>
-<script>
-if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/service-worker.js", { scope: "/" })
-      .catch((error) => console.warn("CYBERDECK PWA registration failed:", error));
-  });
-}
-</script>
 </body>
 </html>

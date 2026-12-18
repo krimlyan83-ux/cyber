@@ -385,6 +385,55 @@ async def agent_push(request: Request):
     return {"ok": True}
 
 
+def agent_sub(token: str):
+    try:
+        _, b, sig = token.split(".")
+        sub = unb64u(b).decode()
+        return sub if hmac.compare_digest(sig, sign("agent|" + sub)) else None
+    except Exception:
+        return None
+
+
+def base_url(request: Request) -> str:
+    if PUBLIC_URL:
+        return PUBLIC_URL
+    proto = request.headers.get("x-forwarded-proto", request.url.scheme)
+    return f"{proto}://{request.headers.get('x-forwarded-host') or request.headers.get('host')}"
+
+
+def agent_script(kind: str, request: Request, token: str) -> str:
+    if not agent_sub(token):
+        raise HTTPException(403, "bad token")
+    t = BASE / "agent_tpl"
+    ext = "ps1" if kind == "ps1" else "sh"
+    agent = (t / f"agent.{ext}").read_text("utf-8").strip("\n")
+    return (t / f"install.{ext}").read_text("utf-8").replace("@@URL@@", base_url(request)).replace("@@TOKEN@@", token).replace("@@AGENT@@", agent)
+
+
+@app.get("/agent/install.ps1")
+def agent_install_ps1(request: Request, token: str):
+    return Response(agent_script("ps1", request, token), media_type="text/plain; charset=utf-8")
+
+
+@app.get("/agent/install.sh")
+def agent_install_sh(request: Request, token: str):
+    return Response(agent_script("sh", request, token), media_type="text/plain; charset=utf-8")
+
+
+@app.get("/api/agent/installer")
+def agent_installer(request: Request, os: str = "win", u: User = Depends(cur_user)):
+    tok, url = agent_token(u.sub), base_url(request)
+    if os == "win":
+        body = ("@echo off\r\ntitle CYBERDECK - подключение устройства\r\nchcp 65001 >nul\r\n"
+                f"powershell -NoProfile -ExecutionPolicy Bypass -Command \"[Net.ServicePointManager]::SecurityProtocol='Tls12'; iex (iwr -UseBasicParsing '{url}/agent/install.ps1?token={tok}').Content\"\r\n"
+                "echo.\r\npause\r\n")
+        name = "cyberdeck-connect.bat"
+    else:
+        body = f"#!/bin/sh\ncurl -fsSL '{url}/agent/install.sh?token={tok}' | sh\n"
+        name = "cyberdeck-connect.sh"
+    return Response(body, media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
 # ----------------------------------------------------------------- websockets
 TERMS: dict = {}
 
@@ -1589,27 +1638,6 @@ def set_name(b: NameBody, request: Request, response: Response, u: User = Depend
 
 app.include_router(cyber, dependencies=[Depends(cur_user)])
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
-
-
-@app.get("/manifest.json")
-def pwa_manifest():
-    return FileResponse(
-        BASE / "manifest.json",
-        media_type="application/manifest+json",
-        headers={"Cache-Control": "no-cache"},
-    )
-
-
-@app.get("/service-worker.js")
-def pwa_service_worker():
-    return FileResponse(
-        BASE / "service-worker.js",
-        media_type="application/javascript",
-        headers={
-            "Cache-Control": "no-cache",
-            "Service-Worker-Allowed": "/",
-        },
-    )
 
 
 @app.get("/")

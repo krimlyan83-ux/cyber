@@ -261,3 +261,15 @@ body.m #globe{max-height:60vw}
 
 .toast{position:fixed;left:50%;bottom:calc(70px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:80;background:#06121b;border:1px solid var(--cyan);color:var(--text);padding:10px 16px;max-width:92vw;box-shadow:0 0 20px rgba(0,229,255,.3);animation:inTop .25s ease-out}
 .toast.pro{border-color:#ffd54a;color:#ffd54a}
+
+/* ===== меню профиля v2: fixed поверх всего, не обрезается и не прячется ===== */
+#user-menu{position:fixed!important;z-index:70;top:0;left:0;right:auto;width:272px;max-height:calc(100vh - 20px);max-height:calc(100dvh - 20px);overflow-y:auto;animation:none;display:flex;flex-direction:column}
+#user-menu.hidden{display:none!important}
+#um-back{position:fixed;inset:0;z-index:65;background:transparent}
+body.m #um-back{background:rgba(0,0,0,.6)}
+body.m #user-menu{left:8px!important;right:8px!important;top:auto!important;bottom:calc(8px + env(safe-area-inset-bottom));width:auto;animation:sheet .2s ease-out}
+body.m .um-item{padding:14px 12px;font-size:15px}
+@keyframes sheet{from{transform:translateY(40px);opacity:0}to{transform:none;opacity:1}}
+.perm{display:grid;grid-template-columns:26px 1fr;gap:2px 8px;align-items:start;padding:6px 0;border-bottom:1px dashed rgba(0,229,255,.18)}
+.perm .st{grid-row:1/3;font-size:18px;color:var(--dim)}.perm .st.ok{color:var(--ok)}.perm .st.deny{color:var(--warn)}
+.perm small{color:var(--dim)}
