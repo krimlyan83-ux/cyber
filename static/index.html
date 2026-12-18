@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="google" content="notranslate">
 <title>CYBERDECK</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
@@ -12,14 +13,19 @@
 <body>
 <div class="scan"></div>
 
-<div id="login" class="overlay">
-  <form id="login-form">
+<div id="login" class="overlay hidden">
+  <div id="login-box">
     <h1>CYBERDECK</h1>
-    <p>ДОСТУП ОГРАНИЧЕН</p>
-    <input type="password" id="pw" placeholder="ПАРОЛЬ" autocomplete="current-password" autofocus>
-    <button type="submit">ВОЙТИ</button>
+    <p id="login-sub">ВХОД ОТКРЫТ ДЛЯ ВСЕХ · ТОЛЬКО ЧЕРЕЗ GOOGLE</p>
+    <div id="recog" class="hidden"><div class="radar"></div><span>РАСПОЗНАЮ ОПЕРАТОРА…</span></div>
+    <div id="g-btn"></div>
+    <form id="pw-form" class="hidden">
+      <input type="password" id="pw" placeholder="ПАРОЛЬ" autocomplete="current-password">
+      <button type="submit">ВОЙТИ</button>
+    </form>
     <div id="login-err"></div>
-  </form>
+    <small id="login-hint">Первый вход = автоматическая регистрация. Дальше — вход без почты и пароля.</small>
+  </div>
 </div>
 
 <div id="boot" class="overlay hidden">
@@ -30,20 +36,37 @@
   </div>
 </div>
 
+<div id="lang-pick" class="overlay hidden">
+  <div class="pick">
+    <div class="pick-h"><b>ЯЗЫК ТЕРМИНАЛА</b><span>↑↓ выбор · Enter — в этом терминале · Shift+Enter — в новом · Esc — закрыть</span></div>
+    <input id="pick-q" placeholder="поиск: python, rust, go, bash…" autocomplete="off">
+    <ul id="pick-list"></ul>
+  </div>
+</div>
+
+<div id="agent-modal" class="overlay hidden">
+  <div class="pick">
+    <div class="pick-h"><b>ПОДКЛЮЧИТЬ НОУТБУК</b><button id="agent-x">✕</button></div>
+    <div id="agent-body"></div>
+  </div>
+</div>
+
 <div id="app" class="hidden">
   <header>
     <div class="brand">CYBER<b>DECK</b></div>
     <div id="hdr-badge" class="badge">…</div>
+    <button id="btn-agent" title="Показывать метрики твоего ноутбука, даже если сайт в облаке">⟲ НОУТБУК</button>
     <div class="spacer"></div>
     <button id="btn-sound">♪ ЗВУК</button>
     <div id="hdr-up"></div>
     <div id="hdr-clock"></div>
+    <button id="btn-user" title="Выйти"></button>
   </header>
 
   <aside id="left">
     <div class="panel">
       <h3>CPU <span id="cpu-total">0%</span></h3>
-      <canvas id="cpu-spark" width="240" height="56"></canvas>
+      <canvas id="cpu-spark" class="spark"></canvas>
       <div id="cores"></div>
       <div class="kv" id="cpu-extra"></div>
     </div>
@@ -55,7 +78,7 @@
     </div>
     <div class="panel">
       <h3>СЕТЬ</h3>
-      <canvas id="net-spark" width="240" height="40"></canvas>
+      <canvas id="net-spark" class="spark sm"></canvas>
       <div class="kv" id="net-kv"></div>
     </div>
     <div class="panel grow">
@@ -67,22 +90,25 @@
   <main>
     <nav class="tabs" id="main-tabs">
       <button data-tab="terminal" class="active">ТЕРМИНАЛ</button>
-      <button data-tab="editor">РЕДАКТОР · PYTHON</button>
-      <button data-tab="cyber">КИБЕР-ИНСТРУМЕНТЫ</button>
+      <button data-tab="editor">РЕДАКТОР · КОД</button>
+      <button data-tab="cyber">КИБЕР-ЛАБОРАТОРИЯ</button>
     </nav>
 
     <section id="tab-terminal" class="tab active">
-      <div class="subtabs" id="term-tabs"><button id="term-new" title="Новый терминал">+</button></div>
+      <div class="subtabs" id="term-tabs">
+        <button id="term-new" title="Новый терминал">+</button>
+        <button id="term-lang" title="Выбор языка (Ctrl+Alt)">⌨ ЯЗЫКИ · Ctrl+Alt</button>
+      </div>
       <div id="term-panes"></div>
     </section>
 
     <section id="tab-editor" class="tab">
       <div class="ed-side">
         <div class="ed-tools">
-          <button id="ed-newfile" title="Новый файл">+ файл</button>
-          <button id="ed-newdir" title="Новая папка">+ папка</button>
-          <button id="ed-del" title="Удалить выбранное">удалить</button>
-          <button id="ed-refresh" title="Обновить">↻</button>
+          <button id="ed-newfile">+ файл</button>
+          <button id="ed-newdir">+ папка</button>
+          <button id="ed-del">удалить</button>
+          <button id="ed-refresh">↻</button>
         </div>
         <ul id="tree" class="tree"></ul>
       </div>
@@ -91,7 +117,7 @@
           <div id="file-tabs"></div>
           <div class="spacer"></div>
           <button id="ed-save">СОХРАНИТЬ (Ctrl+S)</button>
-          <button id="ed-run" class="primary">▶ ЗАПУСТИТЬ .py</button>
+          <button id="ed-run" class="primary">▶ ЗАПУСТИТЬ</button>
         </div>
         <div id="monaco"></div>
         <div class="out-head"><span>ВЫВОД</span><button id="out-clear">очистить</button></div>
@@ -99,91 +125,26 @@
       </div>
     </section>
 
-    <section id="tab-cyber" class="tab">
-      <div class="cards">
-        <div class="card">
-          <h4>DNS-РЕЗОЛВ</h4>
-          <div class="row"><input id="dns-host" placeholder="example.com"><button id="dns-go">GO</button></div>
-          <pre id="dns-out"></pre>
-        </div>
-        <div class="card">
-          <h4>ПРОВЕРКА ПОРТОВ (TCP)</h4>
-          <div class="row"><input id="pc-host" placeholder="хост"><input id="pc-ports" placeholder="22,80,443" value="22,80,443"></div>
-          <label class="chk"><input type="checkbox" id="pc-own"> это мой хост / есть разрешение владельца</label>
-          <div class="row"><button id="pc-go">ПРОВЕРИТЬ</button></div>
-          <pre id="pc-out"></pre>
-        </div>
-        <div class="card">
-          <h4>СЛУШАЮЩИЕ ПОРТЫ ЭТОЙ МАШИНЫ</h4>
-          <div class="row"><button id="ls-go">ПОКАЗАТЬ</button><button id="cn-go">АКТИВНЫЕ СОЕДИНЕНИЯ</button></div>
-          <pre id="ls-out"></pre>
-        </div>
-        <div class="card">
-          <h4>ХЕШИ</h4>
-          <textarea id="h-in" rows="2" placeholder="текст"></textarea>
-          <div class="row"><button id="h-go">ПОСЧИТАТЬ</button></div>
-          <pre id="h-out"></pre>
-        </div>
-        <div class="card">
-          <h4>КОДИРОВКИ</h4>
-          <textarea id="e-in" rows="2" placeholder="текст"></textarea>
-          <div class="row">
-            <select id="e-mode">
-              <option value="b64enc">Base64 →</option><option value="b64dec">Base64 ←</option>
-              <option value="hexenc">Hex →</option><option value="hexdec">Hex ←</option>
-              <option value="urlenc">URL →</option><option value="urldec">URL ←</option>
-              <option value="rot13">ROT13</option>
-            </select>
-            <button id="e-go">GO</button>
-          </div>
-          <pre id="e-out"></pre>
-        </div>
-        <div class="card">
-          <h4>НАДЁЖНОСТЬ ПАРОЛЯ <small>(считается в браузере, никуда не уходит)</small></h4>
-          <input id="pw-in" type="text" placeholder="введите тестовый пароль" autocomplete="off">
-          <pre id="pw-out"></pre>
-        </div>
-        <div class="card">
-          <h4>АУДИТ ЗАГОЛОВКОВ БЕЗОПАСНОСТИ <small>(публичные сайты)</small></h4>
-          <div class="row"><input id="hd-url" placeholder="https://example.com"><button id="hd-go">GO</button></div>
-          <pre id="hd-out"></pre>
-        </div>
-        <div class="card">
-          <h4>TLS-СЕРТИФИКАТ</h4>
-          <div class="row"><input id="tls-host" placeholder="example.com"><button id="tls-go">GO</button></div>
-          <pre id="tls-out"></pre>
-        </div>
-        <div class="card">
-          <h4>JWT-ДЕКОДЕР <small>(в браузере)</small></h4>
-          <textarea id="jwt-in" rows="2" placeholder="eyJhbGciOi..."></textarea>
-          <pre id="jwt-out"></pre>
-        </div>
-        <div class="card">
-          <h4>CIDR-КАЛЬКУЛЯТОР</h4>
-          <div class="row"><input id="cidr-in" placeholder="192.168.1.0/24" value="192.168.1.0/24"><button id="cidr-go">GO</button></div>
-          <pre id="cidr-out"></pre>
-        </div>
-        <div class="card">
-          <h4>ГЕНЕРАТОР ПАРОЛЕЙ</h4>
-          <div class="row"><input id="gen-len" type="number" value="20" min="8" max="128"><button id="gen-go">СОЗДАТЬ</button></div>
-          <pre id="gen-out"></pre>
-        </div>
-      </div>
-    </section>
+    <section id="tab-cyber" class="tab"><div class="cards" id="cyber-root"></div></section>
   </main>
 
   <aside id="right">
     <div class="panel">
       <h3>ГЛОБУС <button id="btn-locate" title="Показать моё местоположение">⌖ Я ЗДЕСЬ</button></h3>
       <canvas id="globe"></canvas>
+      <form id="ip-form">
+        <input id="ip-in" placeholder="IP-адрес или домен: 8.8.8.8" autocomplete="off" spellcheck="false">
+        <button type="submit">НАЙТИ</button>
+      </form>
+      <div class="kv" id="ip-out"></div>
       <div class="kv" id="geo-info"></div>
     </div>
     <div class="panel">
-      <h3>СЕРВЕР (ГДЕ ЗАПУЩЕН CYBERDECK)</h3>
+      <h3>ИСТОЧНИК ДАННЫХ</h3>
       <div class="kv" id="host-info"></div>
     </div>
     <div class="panel">
-      <h3>ТВОЁ УСТРОЙСТВО (БРАУЗЕР)</h3>
+      <h3>БРАУЗЕР</h3>
       <div class="kv" id="client-info"></div>
     </div>
   </aside>
